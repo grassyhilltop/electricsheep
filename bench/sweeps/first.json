@@ -1,0 +1,8 @@
+[
+  {"name": "s2_replay", "steps": 2, "strength": 0.7, "cache": "replay"},
+  {"name": "s2_last", "steps": 2, "strength": 0.7, "cache": "last_step"},
+  {"name": "s2_exact", "steps": 2, "strength": 0.7, "cache": "exact"},
+  {"name": "s1_replay", "steps": 1, "strength": 0.6, "cache": "replay"},
+  {"name": "s4_replay", "steps": 4, "strength": 0.8, "cache": "replay"},
+  {"name": "s4_replay_cfg3", "steps": 4, "strength": 0.8, "cache": "replay", "guidance": 3.0}
+]

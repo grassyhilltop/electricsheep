@@ -1,0 +1,443 @@
+"""CosmosStream: Cosmos3-Edge as a streaming video-to-video model.
+
+The stock pipeline denoises a whole clip at once: every step runs both transformer towers over the text and
+every frame, twice (classifier-free guidance), for 20 steps. This engine restructures the same weights for a
+live stream, one latent frame (4 video frames) at a time:
+
+  1. Text-tower cache.  Cosmos 3 is a mixture of two transformers. The text ("understanding") tower is causal and
+     never attends to video tokens, so its per-layer keys and values depend only on the prompt. They are computed
+     once per prompt and reused for every step of every frame.  [StreamDiffusion: prompt cache]
+  2. Rolling KV cache.  Finished latent frames are kept as attention keys/values (not re-run), a few recent
+     ones plus pinned "sink" frames from the start of the stream.  [StreamDiffusionV2 / causal Cosmos 3]
+  3. Img2img from the camera.  Each new latent starts from the encoded camera frames plus noise at `strength`,
+     not from pure noise, so 1-4 steps suffice.  [SDEdit, StreamDiffusion]
+  4. No classifier-free guidance by default (one pass per step instead of two).  [StreamDiffusion]
+  5. Tiny streaming autoencoder (TAEHV, taew2_2) instead of the 1.4 GB Wan 2.2 VAE.
+
+Only the generation tower runs per step, on the tokens of the one new latent frame.
+
+The module is plain PyTorch and runs on CUDA, Apple MPS and CPU. `cosmos_stream.mlx_engine` mirrors it in MLX.
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+DURATION_TEMPLATE = "The video is {duration:.1f} seconds long and is of {fps:.0f} FPS."
+RESOLUTION_TEMPLATE = "This video is of {height}x{width} resolution."
+
+
+@dataclass
+class StreamConfig:
+    width: int = 448
+    height: int = 256
+    fps: float = 24.0                 # frame rate the model is told the video has
+    steps: int = 2                    # denoising steps per latent frame
+    strength: float = 0.7             # starting noise level in (0, 1]; 1.0 ignores the camera latent
+    shift: float = 3.0                # flow time shift: sigma = shift*u / (1 + (shift-1)*u)
+    sigmas: list[float] | None = None  # explicit noise levels (overrides steps/strength/shift), e.g. [0.7, 0.4]
+    sampler: str = "euler"            # "euler" (deterministic) or "renoise" (predict x0, re-noise; for distilled weights)
+    window: int = 4                   # recent finished latent frames kept as context
+    sink: int = 1                     # first frames of the stream pinned as context
+    cache: str = "replay"             # "replay": one extra clean pass fills the KV cache; "last_step": reuse the
+                                      # final denoising step's keys/values (free); "exact": no cache, re-run context
+    reindex: bool = True              # keep context positions compact as the window slides
+    guidance: float = 1.0             # classifier-free guidance scale; 1.0 = off (one pass per step)
+    rcfg: float = 1.0                 # residual guidance against the camera latent itself (StreamDiffusion's
+                                      # "self-negative" R-CFG); > 1 pushes away from the input, costs no extra pass
+    chunk: int = 1                    # latent frames denoised together per call (latency = 4*chunk frames)
+    noise: str = "fresh"              # "fresh" noise per latent frame, or "fixed" (same noise every frame)
+    feedback: float = 0.0             # blend of the previous output latent into the camera latent
+    seed: int = 0
+    add_templates: bool = True        # append the duration/resolution sentences the model was trained with
+    template_seconds: float = 5.0     # duration reported in the template
+
+
+@dataclass
+class Timings:
+    encode: float = 0.0
+    denoise: float = 0.0
+    replay: float = 0.0
+    decode: float = 0.0
+    total: float = 0.0
+    passes: int = 0
+
+    def as_ms(self) -> dict:
+        return {k: round(getattr(self, k) * 1000, 2) for k in ("encode", "denoise", "replay", "decode", "total")} | {
+            "passes": self.passes}
+
+
+@dataclass
+class _History:
+    """Per-layer keys (before rotation) and values of finished latent frames."""
+    k: list[list[torch.Tensor]] = field(default_factory=list)   # [frame][layer] -> [Hkv, T, hd]
+    v: list[list[torch.Tensor]] = field(default_factory=list)
+    latents: list[torch.Tensor] = field(default_factory=list)   # [frame] -> [T, patch_dim] clean tokens (exact mode)
+    index: list[int] = field(default_factory=list)              # absolute latent index of each kept frame
+
+
+def flow_sigmas(steps: int, strength: float, shift: float) -> list[float]:
+    """Noise levels for `steps` Euler steps from `strength` down to 0, with the usual flow time shift."""
+    strength = min(max(strength, 1e-3), 1.0)
+    # invert sigma = shift*u/(1+(shift-1)*u) at sigma = strength, then space u evenly
+    u0 = strength / (shift - (shift - 1.0) * strength)
+    us = [u0 * (1 - i / steps) for i in range(steps)]
+    return [shift * u / (1 + (shift - 1) * u) for u in us]
+
+
+class CosmosStream:
+    def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, device: str | None = None,
+                 dtype: torch.dtype | None = None, full_vae: bool = False):
+        from diffusers import Cosmos3OmniTransformer
+        from transformers import AutoTokenizer
+
+        self.cfg = config or StreamConfig()
+        if device is None:
+            device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+        self.device = torch.device(device)
+        if dtype is None:
+            dtype = torch.bfloat16 if self.device.type == "cuda" else torch.float32
+        self.dtype = dtype
+        model_dir = Path(model_dir)
+        self.tok = AutoTokenizer.from_pretrained(model_dir / "text_tokenizer")
+        self.tr = Cosmos3OmniTransformer.from_pretrained(model_dir / "transformer", torch_dtype=dtype).to(self.device).eval()
+        c = self.tr.config
+        self.hd, self.p, self.zc = c.head_dim, c.latent_patch_size, c.latent_channel
+        self.margin, self.base_fps, self.t_scale = c.unified_3d_mrope_temporal_modality_margin, float(c.base_fps), c.timestep_scale
+        self._temb_dtype = next(self.tr.time_embedder.parameters()).dtype
+        self.gqa_native = self.device.type == "cuda"
+        self.kv_groups = c.num_attention_heads // c.num_key_value_heads
+
+        vcfg = json.loads((model_dir / "vae" / "config.json").read_text())
+        self.lat_mean = torch.tensor(vcfg["latents_mean"], device=self.device, dtype=torch.float32).view(1, 1, -1, 1, 1)
+        self.lat_std = torch.tensor(vcfg["latents_std"], device=self.device, dtype=torch.float32).view(1, 1, -1, 1, 1)
+
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("taehv", str(Path(taehv_dir) / "taehv.py"))
+        taehv_mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(taehv_mod)
+        self._taehv_mod = taehv_mod
+        tae_dtype = torch.float16 if self.device.type in ("cuda", "mps") else torch.float32
+        self.tae = taehv_mod.TAEHV(str(Path(taehv_dir) / "taew2_2.pth")).to(self.device, tae_dtype).eval()
+        self.tae_dtype = tae_dtype
+        self.vae = None
+        if full_vae:
+            from diffusers import AutoencoderKLWan
+            self.vae = AutoencoderKLWan.from_pretrained(model_dir / "vae", torch_dtype=torch.float32).to(self.device).eval()
+
+        self._text = None       # (K list, V list, L) for the prompt
+        self._text_neg = None
+        self.reset()
+
+    # ------------------------------------------------------------------ stream state
+    def reset(self):
+        self.hist = _History()
+        self.n_latents = 0
+        self.stae = self._taehv_mod.StreamingTAEHV(self.tae)
+        self.gen = torch.Generator(device="cpu").manual_seed(self.cfg.seed)
+        self._fixed_noise = None
+        self._prev_out = None
+        self._pending = None
+
+    @property
+    def grid(self) -> tuple[int, int]:
+        """Patch grid (rows, cols) of one latent frame."""
+        return self.cfg.height // 16 // self.p, self.cfg.width // 16 // self.p
+
+    @property
+    def tokens_per_frame(self) -> int:
+        return self.grid[0] * self.grid[1]
+
+    # ------------------------------------------------------------------ prompt
+    def _tokenize(self, text: str) -> torch.Tensor:
+        cfg = self.cfg
+        if cfg.add_templates and not text.lstrip().startswith("{"):
+            text = text.rstrip(".")
+            text = f"{text}. " if text else ""
+            text += DURATION_TEMPLATE.format(duration=cfg.template_seconds, fps=cfg.fps) + " "
+            text += RESOLUTION_TEMPLATE.format(height=cfg.height, width=cfg.width)
+        enc = self.tok.apply_chat_template([{"role": "user", "content": text}], tokenize=True, add_generation_prompt=True,
+                                           return_dict=True)
+        ids = list(enc["input_ids"]) + [self.tok.eos_token_id, self.tok.convert_tokens_to_ids("<|vision_start|>")]
+        return torch.tensor(ids, dtype=torch.long, device=self.device)
+
+    def _rope(self, pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """pos: [3, N] float positions -> cos, sin of shape [N, 1, head_dim]."""
+        cos, sin = self.tr.rotary_emb(position_ids=pos.unsqueeze(1), device=self.device, dtype=self.dtype)
+        return cos.squeeze(0).unsqueeze(1), sin.squeeze(0).unsqueeze(1)
+
+    @staticmethod
+    def _rot(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+        half = x.shape[-1] // 2
+        return x * cos + torch.cat((-x[..., half:], x[..., :half]), dim=-1) * sin
+
+    def _attend(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, causal: bool = False) -> torch.Tensor:
+        """q: [H, N, hd]; k, v: [Hkv, M, hd] -> [N, H*hd]. Grouped-query attention."""
+        if self.gqa_native:
+            o = F.scaled_dot_product_attention(q[None], k[None], v[None], is_causal=causal, enable_gqa=True)[0]
+        else:
+            g = self.kv_groups
+            o = F.scaled_dot_product_attention(q[None], k.repeat_interleave(g, 0)[None], v.repeat_interleave(g, 0)[None],
+                                               is_causal=causal)[0]
+        return o.transpose(0, 1).flatten(-2)
+
+    @torch.no_grad()
+    def _run_text_tower(self, ids: torch.Tensor):
+        tr, hd = self.tr, self.hd
+        und = tr.embed_tokens(ids)
+        L = und.shape[0]
+        pos = torch.arange(L, dtype=torch.float32, device=self.device).unsqueeze(0).expand(3, -1)
+        cos, sin = self._rope(pos)
+        ks, vs = [], []
+        for layer in tr.layers:
+            a = layer.self_attn
+            x = layer.input_layernorm(und)
+            q = a.norm_q(a.to_q(x).unflatten(-1, (-1, hd)))
+            k = a.norm_k(a.to_k(x).unflatten(-1, (-1, hd)))
+            v = a.to_v(x).unflatten(-1, (-1, hd))
+            k_gen = a.k_norm_und_for_gen(k) if a.k_norm_und_for_gen is not None else k
+            q, k, k_gen = self._rot(q, cos, sin), self._rot(k, cos, sin), self._rot(k_gen, cos, sin)
+            und = und + a.to_out(self._attend(q.transpose(0, 1), k.transpose(0, 1), v.transpose(0, 1), causal=True))
+            und = und + layer.mlp(layer.post_attention_layernorm(und))
+            ks.append(k_gen.transpose(0, 1).contiguous()); vs.append(v.transpose(0, 1).contiguous())
+        return ks, vs, L
+
+    @torch.no_grad()
+    def set_prompt(self, prompt: str, negative_prompt: str = ""):
+        """Run the text tower once and cache its keys/values. Call again any time to change the prompt live."""
+        self.prompt = prompt
+        self._text = self._run_text_tower(self._tokenize(prompt))
+        self._text_neg = self._run_text_tower(self._tokenize(negative_prompt)) if self.cfg.guidance != 1.0 else None
+
+    # ------------------------------------------------------------------ generation tower
+    def _positions(self, slots: list[int], L: int) -> torch.Tensor:
+        """mRoPE positions [3, len(slots)*tokens] for latent frames placed at integer time slots."""
+        gh, gw = self.grid
+        t = torch.tensor(slots, dtype=torch.float32, device=self.device) * (self.base_fps / self.cfg.fps) + (L + self.margin)
+        t = t.view(-1, 1, 1).expand(-1, gh, gw)
+        h = torch.arange(gh, dtype=torch.float32, device=self.device).view(1, -1, 1).expand(len(slots), -1, gw)
+        w = torch.arange(gw, dtype=torch.float32, device=self.device).view(1, 1, -1).expand(len(slots), gh, -1)
+        return torch.stack([t.flatten(), h.flatten(), w.flatten()], 0)
+
+    @torch.no_grad()
+    def _gen_forward(self, x: torch.Tensor, n_clean: int, sigma: float, pos: torch.Tensor,
+                     ctx_k: list[torch.Tensor] | None, ctx_v: list[torch.Tensor] | None, want_kv: bool = False,
+                     want_out: bool = True):
+        """Generation tower over tokens x [N, patch_dim]; the first n_clean tokens are clean context (no timestep).
+
+        ctx_k/ctx_v: per-layer cached keys/values ([Hkv, M, hd], keys already rotated) the tokens attend to.
+        Returns (velocity for the noisy tokens [N - n_clean, patch_dim] or None, per-layer (k unrotated, v) or None).
+        """
+        tr, hd = self.tr, self.hd
+        h = tr.proj_in(x.to(self.dtype))
+        if n_clean < h.shape[0]:
+            t = torch.tensor([sigma * 1000.0 * self.t_scale], device=self.device, dtype=torch.float32)
+            temb = tr.time_embedder(tr.time_proj(t).to(self._temb_dtype)).to(self.dtype)   # embedder stays fp32
+            h = torch.cat([h[:n_clean], h[n_clean:] + temb], 0) if n_clean else h + temb
+        cos, sin = self._rope(pos)
+        kv = [] if want_kv else None
+        last = len(tr.layers) - 1
+        for i, layer in enumerate(tr.layers):
+            a = layer.self_attn
+            g = layer.input_layernorm_moe_gen(h)
+            k = a.norm_added_k(a.add_k_proj(g).unflatten(-1, (-1, hd)))
+            v = a.add_v_proj(g).unflatten(-1, (-1, hd)).transpose(0, 1)
+            if want_kv:
+                kv.append((k.transpose(0, 1).contiguous(), v.contiguous()))
+                if i == last and not want_out:
+                    break
+            q = self._rot(a.norm_added_q(a.add_q_proj(g).unflatten(-1, (-1, hd))), cos, sin).transpose(0, 1)
+            k = self._rot(k, cos, sin).transpose(0, 1)
+            if ctx_k is not None:
+                k, v = torch.cat([ctx_k[i], k], 1), torch.cat([ctx_v[i], v], 1)
+            h = h + a.to_add_out(self._attend(q, k, v))
+            h = h + layer.mlp_moe_gen(layer.post_attention_layernorm_moe_gen(h))
+        out = tr.proj_out(tr.norm_moe_gen(h[n_clean:])).float() if want_out else None
+        return out, kv
+
+    def _context(self, text, slots_hist: list[int]):
+        """Per-layer context keys/values: text cache followed by the rotated history cache."""
+        ks, vs, L = text
+        if not self.hist.k:
+            return ks, vs
+        pos = self._positions(slots_hist, L)
+        cos, sin = self._rope(pos)                    # [M, 1, hd]
+        cos, sin = cos.transpose(0, 1), sin.transpose(0, 1)   # [1, M, hd]
+        out_k, out_v = [], []
+        for i in range(len(ks)):
+            hk = torch.cat([f[i] for f in self.hist.k], 1)
+            hv = torch.cat([f[i] for f in self.hist.v], 1)
+            out_k.append(torch.cat([ks[i], self._rot(hk, cos, sin)], 1)); out_v.append(torch.cat([vs[i], hv], 1))
+        return out_k, out_v
+
+    def _slots(self) -> tuple[list[int], int]:
+        """Time slots for the kept history frames and for the new frame."""
+        if self.cfg.reindex:
+            n = len(self.hist.index)
+            return list(range(n)), n
+        return list(self.hist.index), self.n_latents
+
+    def _push_history(self, kv, tokens: torch.Tensor):
+        """Add the finished latent frames (tokens [n*T, patch_dim], kv per layer over the same tokens) to the context."""
+        cfg, hst, T = self.cfg, self.hist, self.tokens_per_frame
+        for f in range(tokens.shape[0] // T):
+            sl = slice(f * T, (f + 1) * T)
+            if cfg.cache == "exact":
+                hst.latents.append(tokens[sl])
+            else:
+                hst.k.append([k[:, sl] for k, _ in kv]); hst.v.append([v[:, sl] for _, v in kv])
+            hst.index.append(self.n_latents); self.n_latents += 1
+        while len(hst.index) > cfg.sink + cfg.window:
+            j = cfg.sink        # evict the oldest frame that is not a sink
+            for lst in (hst.k, hst.v, hst.latents, hst.index):
+                if len(lst) > j:
+                    lst.pop(j)
+
+    # ------------------------------------------------------------------ latent <-> tokens, autoencoder
+    def _patchify(self, z: torch.Tensor) -> torch.Tensor:
+        """[C, T, h, w] -> [T*gh*gw, p*p*C], tokens ordered (t, row, col)."""
+        p, (gh, gw) = self.p, self.grid
+        T = z.shape[1]
+        return z.reshape(self.zc, T, gh, p, gw, p).permute(1, 2, 4, 3, 5, 0).reshape(T * gh * gw, p * p * self.zc)
+
+    def _unpatchify(self, t: torch.Tensor) -> torch.Tensor:
+        """[T*gh*gw, p*p*C] -> [C, T, h, w]"""
+        p, (gh, gw) = self.p, self.grid
+        T = t.shape[0] // (gh * gw)
+        return t.reshape(T, gh, gw, p, p, self.zc).permute(5, 0, 1, 3, 2, 4).reshape(self.zc, T, gh * p, gw * p)
+
+    @torch.no_grad()
+    def encode_frames(self, frames: torch.Tensor) -> torch.Tensor | None:
+        """frames: [T, 3, H, W] in [0, 1]. Returns latents [C, T/4, h, w] (None until 4 frames have arrived).
+
+        TAEHV (taew2_2) reads and writes the normalized latents the diffusion model works in (bench/tae_check.py)."""
+        zs = []
+        z = self.stae.encode(frames.to(self.device, self.tae_dtype).unsqueeze(0))
+        while z is not None:
+            zs.append(z[0, 0].float()); z = self.stae.encode()
+        return torch.stack(zs, 1) if zs else None
+
+    @torch.no_grad()
+    def decode_latent(self, z: torch.Tensor) -> torch.Tensor:
+        """z: latents [C, T, h, w] -> frames [T', 3, H, W] in [0, 1] (1 frame for the stream's first latent, then 4 each)."""
+        frames = []
+        f = self.stae.decode(z.permute(1, 0, 2, 3).unsqueeze(0).to(self.tae_dtype))
+        while f is not None:
+            frames.append(f[0, 0]); f = self.stae.decode()
+        return torch.stack(frames).float() if frames else torch.empty(0, 3, self.cfg.height, self.cfg.width)
+
+    # ------------------------------------------------------------------ one latent frame
+    def _noise(self, shape) -> torch.Tensor:
+        if self.cfg.noise == "fixed":
+            if self._fixed_noise is None:
+                self._fixed_noise = torch.randn(shape, generator=self.gen).to(self.device)
+            return self._fixed_noise
+        return torch.randn(shape, generator=self.gen).to(self.device)
+
+    def _sync(self):
+        if self.device.type == "cuda":
+            torch.cuda.synchronize()
+        elif self.device.type == "mps":
+            torch.mps.synchronize()
+
+    @torch.no_grad()
+    def denoise_latent(self, z_in: torch.Tensor | None, tm: Timings | None = None, n_new: int | None = None) -> torch.Tensor:
+        """Generate the next latent frames. z_in: camera latents [C, n, h, w], or None for pure generation of n_new."""
+        cfg = self.cfg
+        assert self._text is not None, "call set_prompt() first"
+        tm = tm or Timings()
+        n_new = z_in.shape[1] if z_in is not None else (n_new or cfg.chunk)
+        sig = list(cfg.sigmas) if cfg.sigmas else flow_sigmas(cfg.steps, cfg.strength if z_in is not None else 1.0, cfg.shift)
+        shape = (self.zc, n_new, cfg.height // 16, cfg.width // 16)
+        eps = self._noise(shape)
+        if z_in is None:
+            x = eps.clone()
+        else:
+            if cfg.feedback > 0 and self._prev_out is not None:
+                z_in = (1 - cfg.feedback) * z_in + cfg.feedback * self._prev_out[:, -1:]
+            x = (1 - sig[0]) * z_in + sig[0] * eps
+        x = self._patchify(x)
+        ref = self._patchify(z_in) if (z_in is not None and cfg.rcfg != 1.0) else None
+        L = self._text[2]
+        slots_hist, slot_new = self._slots()
+        slots_new = list(range(slot_new, slot_new + n_new))
+        self._sync(); t0 = time.perf_counter()
+
+        exact = cfg.cache == "exact"
+        if exact:
+            ctx = (self._text[0], self._text[1]); ctx_neg = (self._text_neg[0], self._text_neg[1]) if self._text_neg else None
+            clean = torch.cat(self.hist.latents, 0) if self.hist.latents else x[:0]
+            pos = self._positions(slots_hist + slots_new, L)
+            pos_neg = self._positions(slots_hist + slots_new, self._text_neg[2]) if self._text_neg else None
+        else:
+            ctx = self._context(self._text, slots_hist)
+            ctx_neg = self._context(self._text_neg, slots_hist) if self._text_neg else None
+            clean = x[:0]
+            pos = self._positions(slots_new, L)
+            pos_neg = self._positions(slots_new, self._text_neg[2]) if self._text_neg else None
+        n_clean = clean.shape[0]
+
+        kv = None
+        for i, s in enumerate(sig):
+            s_next = sig[i + 1] if i + 1 < len(sig) else 0.0
+            want_kv = (cfg.cache == "last_step") and i == len(sig) - 1
+            xin = torch.cat([clean, x], 0) if n_clean else x
+            v, kv_i = self._gen_forward(xin, n_clean, s, pos, ctx[0], ctx[1], want_kv)
+            tm.passes += 1
+            if ctx_neg is not None:
+                v_neg, _ = self._gen_forward(xin, n_clean, s, pos_neg, ctx_neg[0], ctx_neg[1])
+                v = v_neg + cfg.guidance * (v - v_neg); tm.passes += 1
+            if ref is not None:
+                v_self = (x - ref) / max(s, 1e-3)          # the velocity that would return the camera latent itself
+                v = v_self + cfg.rcfg * (v - v_self)
+            if want_kv:
+                kv = [(k[:, n_clean:], vv[:, n_clean:]) for k, vv in kv_i]
+            if cfg.sampler == "renoise" and s_next > 0:
+                x0 = x - s * v
+                x = (1 - s_next) * x0 + s_next * self._patchify(torch.randn(shape, generator=self.gen).to(self.device))
+            else:
+                x = x + (s_next - s) * v
+        self._sync(); t1 = time.perf_counter(); tm.denoise += t1 - t0
+
+        if cfg.cache == "replay":
+            _, kv = self._gen_forward(x, x.shape[0], 0.0, pos, ctx[0], ctx[1], want_kv=True, want_out=False)
+            tm.passes += 1
+            self._sync(); tm.replay += time.perf_counter() - t1
+        self._push_history(kv, x)
+        z = self._unpatchify(x)
+        self._prev_out = z
+        return z
+
+    @torch.no_grad()
+    def step(self, frames: torch.Tensor | None) -> tuple[torch.Tensor | None, Timings]:
+        """Feed camera frames [T, 3, H, W] in [0, 1] and get output frames back.
+
+        Feed 4*chunk frames per call (the very first call may pass a single frame: a Wan-style autoencoder's first
+        latent stands for one frame). Returns (frames [T', 3, H, W] in [0, 1], or None while still filling; timings).
+        Pass frames=None for pure text-to-video generation of the next `chunk` latents.
+        """
+        tm = Timings(); self._sync(); t0 = time.perf_counter()
+        z_in = None
+        if frames is not None:
+            if self.stae.n_frames_encoded == 0 and frames.shape[0] % 4:
+                pad = 4 - frames.shape[0] % 4
+                frames = torch.cat([frames[:1].expand(pad, -1, -1, -1), frames], 0)
+            z = self.encode_frames(frames)
+            if z is not None:
+                self._pending = z if self._pending is None else torch.cat([self._pending, z], 1)
+            self._sync(); tm.encode = time.perf_counter() - t0
+            need = 1 if self.n_latents == 0 else self.cfg.chunk
+            if self._pending is None or self._pending.shape[1] < need:
+                return None, tm
+            z_in, self._pending = self._pending[:, :need], (self._pending[:, need:] if self._pending.shape[1] > need else None)
+        z = self.denoise_latent(z_in, tm)
+        self._sync(); t2 = time.perf_counter()
+        out = self.decode_latent(z)
+        self._sync(); t3 = time.perf_counter()
+        tm.decode = t3 - t2; tm.total = t3 - t0
+        return out, tm

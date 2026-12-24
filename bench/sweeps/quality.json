@@ -1,0 +1,21 @@
+[
+  {"name": "plain_8s", "group": "prompt", "fps": 16, "steps": 8, "strength": 0.8, "prompt": "A cat walks across a lawn, watercolor painting, soft washes of colour, paper texture"},
+  {"name": "json_8s", "group": "prompt", "fps": 16, "steps": 8, "strength": 0.8, "style": "watercolor"},
+  {"name": "json_8s_cfg4", "group": "prompt", "fps": 16, "steps": 8, "strength": 0.8, "style": "watercolor", "guidance": 4.0, "negative": "default"},
+  {"name": "ref_20s_cfg5_chunk3_exact", "group": "prompt", "fps": 16, "steps": 20, "strength": 0.9, "style": "watercolor", "guidance": 5.0, "negative": "default", "chunk": 3, "cache": "exact"},
+
+  {"name": "4s_rcfg1", "group": "guide", "fps": 16, "steps": 4, "strength": 0.8, "style": "watercolor"},
+  {"name": "4s_rcfg1.5", "group": "guide", "fps": 16, "steps": 4, "strength": 0.8, "style": "watercolor", "rcfg": 1.5},
+  {"name": "4s_rcfg2.5", "group": "guide", "fps": 16, "steps": 4, "strength": 0.8, "style": "watercolor", "rcfg": 2.5},
+  {"name": "4s_cfg3_emptyneg", "group": "guide", "fps": 16, "steps": 4, "strength": 0.8, "style": "watercolor", "guidance": 3.0},
+
+  {"name": "8s_chunk1", "group": "chunk", "fps": 16, "steps": 8, "strength": 0.8, "style": "watercolor"},
+  {"name": "8s_chunk2", "group": "chunk", "fps": 16, "steps": 8, "strength": 0.8, "style": "watercolor", "chunk": 2},
+  {"name": "8s_chunk3", "group": "chunk", "fps": 16, "steps": 8, "strength": 0.8, "style": "watercolor", "chunk": 3},
+  {"name": "8s_chunk3_exact", "group": "chunk", "fps": 16, "steps": 8, "strength": 0.8, "style": "watercolor", "chunk": 3, "cache": "exact"},
+
+  {"name": "4s_str0.5", "group": "strength", "fps": 16, "steps": 4, "strength": 0.5, "style": "watercolor"},
+  {"name": "4s_str0.65", "group": "strength", "fps": 16, "steps": 4, "strength": 0.65, "style": "watercolor"},
+  {"name": "4s_str0.95", "group": "strength", "fps": 16, "steps": 4, "strength": 0.95, "style": "watercolor"},
+  {"name": "2s_str0.5", "group": "strength", "fps": 16, "steps": 2, "strength": 0.5, "style": "watercolor"}
+]
