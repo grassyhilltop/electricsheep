@@ -1,0 +1,461 @@
+[
+  {
+    "name": "plain_8s",
+    "group": "prompt",
+    "prompt": "A cat walks across a lawn, watercolor painting, soft washes of colour, paper texture",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 71,
+    "prompt_cache_ms": 1886.2,
+    "ms_per_latent": 373.9,
+    "fps": 10.7,
+    "ms": {
+      "encode": 7.74,
+      "denoise": 318.84,
+      "replay": 39.21,
+      "decode": 7.02
+    },
+    "passes_per_call": 9,
+    "frames": 81,
+    "flicker": 1.895,
+    "follow": 0.594,
+    "peak_gb": 6.5
+  },
+  {
+    "name": "json_8s",
+    "group": "prompt",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 45.0,
+    "ms_per_latent": 370.0,
+    "fps": 10.81,
+    "ms": {
+      "encode": 7.56,
+      "denoise": 315.28,
+      "replay": 39.09,
+      "decode": 6.99
+    },
+    "passes_per_call": 9,
+    "frames": 81,
+    "flicker": 1.516,
+    "follow": 0.611,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "json_8s_cfg4",
+    "group": "prompt",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8,
+      "guidance": 4.0
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 319.9,
+    "ms_per_latent": 685.4,
+    "fps": 5.84,
+    "ms": {
+      "encode": 8.01,
+      "denoise": 630.18,
+      "replay": 38.98,
+      "decode": 7.01
+    },
+    "passes_per_call": 17,
+    "frames": 81,
+    "flicker": 1.473,
+    "follow": 0.493,
+    "peak_gb": 7.42
+  },
+  {
+    "name": "ref_20s_cfg5_chunk3_exact",
+    "group": "prompt",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 20,
+      "strength": 0.9,
+      "guidance": 5.0,
+      "chunk": 3,
+      "cache": "exact"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 322.7,
+    "ms_per_latent": 1029.0,
+    "fps": 3.89,
+    "ms": {
+      "encode": 6.82,
+      "denoise": 1015.25,
+      "replay": 0.0,
+      "decode": 6.55
+    },
+    "passes_per_call": 40,
+    "frames": 73,
+    "flicker": 1.513,
+    "follow": 0.363,
+    "peak_gb": 6.86
+  },
+  {
+    "name": "4s_rcfg1",
+    "group": "guide",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 43.6,
+    "ms_per_latent": 216.7,
+    "fps": 18.46,
+    "ms": {
+      "encode": 7.66,
+      "denoise": 162.02,
+      "replay": 38.8,
+      "decode": 7.07
+    },
+    "passes_per_call": 5,
+    "frames": 81,
+    "flicker": 1.292,
+    "follow": 0.608,
+    "peak_gb": 6.61
+  },
+  {
+    "name": "4s_rcfg1.5",
+    "group": "guide",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.8,
+      "rcfg": 1.5
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 43.4,
+    "ms_per_latent": 214.4,
+    "fps": 18.66,
+    "ms": {
+      "encode": 7.39,
+      "denoise": 160.31,
+      "replay": 38.58,
+      "decode": 6.98
+    },
+    "passes_per_call": 5,
+    "frames": 81,
+    "flicker": 3.874,
+    "follow": 0.068,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "4s_rcfg2.5",
+    "group": "guide",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.8,
+      "rcfg": 2.5
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 42.9,
+    "ms_per_latent": 215.8,
+    "fps": 18.53,
+    "ms": {
+      "encode": 7.45,
+      "denoise": 161.52,
+      "replay": 38.73,
+      "decode": 7.0
+    },
+    "passes_per_call": 5,
+    "frames": 81,
+    "flicker": 5.166,
+    "follow": -0.379,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "4s_cfg3_emptyneg",
+    "group": "guide",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.8,
+      "guidance": 3.0
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 82.2,
+    "ms_per_latent": 374.8,
+    "fps": 10.67,
+    "ms": {
+      "encode": 7.39,
+      "denoise": 320.47,
+      "replay": 38.78,
+      "decode": 6.97
+    },
+    "passes_per_call": 9,
+    "frames": 81,
+    "flicker": 1.454,
+    "follow": 0.503,
+    "peak_gb": 6.68
+  },
+  {
+    "name": "8s_chunk1",
+    "group": "chunk",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 43.0,
+    "ms_per_latent": 369.8,
+    "fps": 10.82,
+    "ms": {
+      "encode": 7.35,
+      "denoise": 315.76,
+      "replay": 38.62,
+      "decode": 6.94
+    },
+    "passes_per_call": 9,
+    "frames": 81,
+    "flicker": 1.516,
+    "follow": 0.611,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "8s_chunk2",
+    "group": "chunk",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8,
+      "chunk": 2
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 42.5,
+    "ms_per_latent": 196.5,
+    "fps": 20.35,
+    "ms": {
+      "encode": 7.26,
+      "denoise": 161.93,
+      "replay": 19.89,
+      "decode": 6.64
+    },
+    "passes_per_call": 9,
+    "frames": 81,
+    "flicker": 1.259,
+    "follow": 0.645,
+    "peak_gb": 6.63
+  },
+  {
+    "name": "8s_chunk3",
+    "group": "chunk",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8,
+      "chunk": 3
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 44.1,
+    "ms_per_latent": 132.6,
+    "fps": 30.16,
+    "ms": {
+      "encode": 6.82,
+      "denoise": 105.63,
+      "replay": 12.91,
+      "decode": 6.59
+    },
+    "passes_per_call": 9,
+    "frames": 73,
+    "flicker": 1.007,
+    "follow": 0.654,
+    "peak_gb": 6.68
+  },
+  {
+    "name": "8s_chunk3_exact",
+    "group": "chunk",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 8,
+      "strength": 0.8,
+      "chunk": 3,
+      "cache": "exact"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 42.8,
+    "ms_per_latent": 202.0,
+    "fps": 19.8,
+    "ms": {
+      "encode": 7.27,
+      "denoise": 187.59,
+      "replay": 0.0,
+      "decode": 6.79
+    },
+    "passes_per_call": 8,
+    "frames": 73,
+    "flicker": 1.12,
+    "follow": 0.623,
+    "peak_gb": 6.47
+  },
+  {
+    "name": "4s_str0.5",
+    "group": "strength",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.5
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 42.2,
+    "ms_per_latent": 214.6,
+    "fps": 18.64,
+    "ms": {
+      "encode": 7.38,
+      "denoise": 160.51,
+      "replay": 38.62,
+      "decode": 7.0
+    },
+    "passes_per_call": 5,
+    "frames": 81,
+    "flicker": 1.332,
+    "follow": 0.756,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "4s_str0.65",
+    "group": "strength",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.65
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 43.0,
+    "ms_per_latent": 217.5,
+    "fps": 18.39,
+    "ms": {
+      "encode": 7.57,
+      "denoise": 162.87,
+      "replay": 38.87,
+      "decode": 7.06
+    },
+    "passes_per_call": 5,
+    "frames": 81,
+    "flicker": 1.454,
+    "follow": 0.699,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "4s_str0.95",
+    "group": "strength",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 4,
+      "strength": 0.95
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 43.4,
+    "ms_per_latent": 213.7,
+    "fps": 18.72,
+    "ms": {
+      "encode": 7.34,
+      "denoise": 159.85,
+      "replay": 38.49,
+      "decode": 6.92
+    },
+    "passes_per_call": 5,
+    "frames": 81,
+    "flicker": 0.548,
+    "follow": 0.191,
+    "peak_gb": 6.6
+  },
+  {
+    "name": "2s_str0.5",
+    "group": "strength",
+    "prompt": "[structured: watercolor] A cat walks across a lawn of green grass.",
+    "config": {
+      "fps": 16,
+      "steps": 2,
+      "strength": 0.5
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 569,
+    "prompt_cache_ms": 42.5,
+    "ms_per_latent": 138.8,
+    "fps": 28.82,
+    "ms": {
+      "encode": 7.55,
+      "denoise": 84.22,
+      "replay": 38.86,
+      "decode": 7.05
+    },
+    "passes_per_call": 3,
+    "frames": 81,
+    "flicker": 1.277,
+    "follow": 0.755,
+    "peak_gb": 6.6
+  }
+]

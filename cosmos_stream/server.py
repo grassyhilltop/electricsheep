@@ -325,7 +325,8 @@ async def index(request):
 def build_engine(args):
     from .engine import StreamConfig
     cfg = StreamConfig(width=args.width, height=args.height, steps=args.steps, strength=args.strength, chunk=args.chunk,
-                       key_steps=args.key_steps, key_strength=args.key_strength, key_guidance=args.key_guidance, fps=args.fps)
+                       feedback=args.feedback, key_steps=args.key_steps, key_strength=args.key_strength,
+                       key_guidance=args.key_guidance, fps=args.fps)
     if args.engine == "mock":
         return MockEngine(cfg)
     if args.engine == "mlx":
@@ -348,10 +349,11 @@ def main():
     ap.add_argument("--token-file", default=None, help="file holding the access token (required when not on localhost)")
     ap.add_argument("--heartbeat", default=None, help="file to touch while frames flow (keeps a cloud VM's idle timer back)")
     ap.add_argument("--max-minutes", type=float, default=240)
-    ap.add_argument("--jpeg-quality", type=int, default=85)
+    ap.add_argument("--jpeg-quality", type=int, default=80)
     ap.add_argument("--width", type=int, default=448); ap.add_argument("--height", type=int, default=256)
     ap.add_argument("--fps", type=float, default=24.0)
-    ap.add_argument("--steps", type=int, default=4); ap.add_argument("--strength", type=float, default=0.6)
+    ap.add_argument("--steps", type=int, default=4); ap.add_argument("--strength", type=float, default=0.55)
+    ap.add_argument("--feedback", type=float, default=0.3)
     ap.add_argument("--chunk", type=int, default=1)
     ap.add_argument("--key-steps", type=int, default=20); ap.add_argument("--key-strength", type=float, default=0.7)
     ap.add_argument("--key-guidance", type=float, default=4.0)

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Electric Sheep: Cosmos 3 as a real-time stream</title>
+<meta name="description" content="NVIDIA Cosmos3-Edge restructured as a streaming video-to-video model: 15 to 35 fps on a Colab L4, with an MLX engine for Apple Silicon.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="./">Electric Sheep</a>
+  <span class="sub">Cosmos 3 as a real-time stream</span>
+  <nav><a href="studio.html">Studio</a><a href="#run">Run it</a><a href="#numbers">Numbers</a><a href="https://github.com/grassyhilltop/electricsheep">GitHub</a></nav>
+</header>
+
+<main class="page">
+  <h1>Can a Cosmos video model run in real time?</h1>
+  <p class="lede">Yes for speed, and it holds together from frame to frame. Restyling by prompt is the part that does not
+  survive the cut to a few steps. NVIDIA's Cosmos3-Edge, rebuilt as a streaming video-to-video model with the tricks of
+  StreamDiffusion and StreamDiffusionV2, runs at <b>15 to 35 fps on a Colab L4</b> against 1 fps for the stock pipeline.
+  An MLX engine for Apple Silicon is included and checked against the PyTorch one; its speed on a Mac is not measured yet.</p>
+  <div class="cta">
+    <a class="btn" href="studio.html">Open the studio</a>
+    <a class="btn ghost" href="#run">Run it on a Mac or Colab</a>
+    <a class="btn ghost" href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb">Colab notebook</a>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><b>24.6 fps</b><span>832 × 480, 2 steps, Colab L4 (stock pipeline: 1.0 fps)</span></div>
+    <div class="kpi"><b>41 fps</b><span>448 × 256, 1 step, Colab L4 (stock pipeline: 2.7 fps)</span></div>
+    <div class="kpi"><b>1.05</b><span>flicker ratio at 480p, 2 steps (1.0 = output changes as much as the camera)</span></div>
+    <div class="kpi"><b>7 × 10⁻⁷</b><span>relative error of the restructured forward pass against NVIDIA's reference</span></div>
+  </div>
+  <p class="muted">All timings: one NVIDIA L4 (23 GB) on Colab, bfloat16, 24 Dec 2026, a 121-frame webcam-like clip, measured after the
+  context window is full. Larger GPUs were out of capacity. Every number is in <a href="https://github.com/grassyhilltop/electricsheep/tree/main/results">results/</a>.</p>
+
+  <h2>What it looks like</h2>
+  <p>Left: the camera (a clip generated with Cosmos itself, so no real person appears). Right: the stream, "anime" style.
+  The first frame is a keyframe made with 20 guided steps; everything after uses the settings named.</p>
+  <div class="vgrid">
+    <figure><video src="media/show_480p_2step.mp4" controls muted loop playsinline preload="metadata"></video>
+      <figcaption><b>480p, 2 steps: 24.6 fps.</b> Stable and close to the camera. The anime look of the keyframe fades within about a second.</figcaption></figure>
+    <figure><video src="media/show_480p_4step.mp4" controls muted loop playsinline preload="metadata"></video>
+      <figcaption><b>480p, 4 steps: 15.5 fps.</b> Slightly cleaner detail, same fading of the style.</figcaption></figure>
+    <figure><video src="media/show_480p_reference.mp4" controls muted loop playsinline preload="metadata"></video>
+      <figcaption><b>Reference: 20 guided steps, no cache: 0.97 fps.</b> What the model can do when given the steps: the style holds.</figcaption></figure>
+    <figure><video src="media/show_256p_2step.mp4" controls muted loop playsinline preload="metadata"></video>
+      <figcaption><b>256p, 2 steps: 29.1 fps.</b> A latent frame is only 112 tokens here; faces lose detail.</figcaption></figure>
+  </div>
+  <figure><img src="media/sheet_ladder_480p.jpg" alt="Rows of frames: camera input, 2 steps, 4 steps, and the 20-step reference" loading="lazy">
+    <figcaption>Rows, top to bottom: camera, 2 steps, 4 steps, 20-step guided reference. Columns: first frame (the keyframe), mid clip, late clip.</figcaption></figure>
+
+  <div class="callout warn"><b>The limit, plainly.</b> Cosmos3-Edge is not distilled. With 1 to 4 unguided steps it gives a
+  smooth, temporally steady re-rendering of the camera with a mild look, not a strong restyle; style presets come out nearly
+  alike (<a href="media/show_styles.mp4">four presets side by side</a>). Strong restyling needs about 20 guided steps (1 fps here) or a
+  distilled model. NVIDIA has published a distilled, causal, 4-step Cosmos 3 (Cosmos3-Nano-Sim-Transfer), but for the 15 B-parameter Nano,
+  which is too large for a Mac in real time. The same distillation applied to Edge is the missing piece.</div>
+
+  <h2>How it works</h2>
+  <p>Cosmos 3 is two transformers sharing attention: a causal text tower and a generation tower for video latents. The stock
+  pipeline runs both over the prompt and every frame of the clip, twice per step for guidance, for 20 steps, then decodes with
+  a 1.4 GB VAE. The stream engine keeps the weights and changes the schedule of work:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Trick</th><th>Borrowed from</th><th>What it does here</th></tr>
+    <tr><td>Text-tower cache</td><td>StreamDiffusion's prompt cache</td><td>The text tower never looks at video tokens, so its keys and values are computed once per prompt. This is exact, not an approximation. The example prompt is 1,893 tokens, more than the video.</td></tr>
+    <tr><td>Rolling KV cache with a pinned first frame</td><td>StreamDiffusionV2, causal Cosmos 3</td><td>Finished latent frames stay as attention keys and values instead of being re-run. One extra clean pass per frame group fills the cache. 3.3 times faster at 480p than re-running the context.</td></tr>
+    <tr><td>Start from the camera, not from noise</td><td>SDEdit, StreamDiffusion</td><td>Each group of 4 frames starts as the encoded camera frames plus noise, so 1 to 4 steps are enough to stay coherent.</td></tr>
+    <tr><td>No guidance on stream frames</td><td>StreamDiffusion</td><td>One pass per step instead of two.</td></tr>
+    <tr><td>Tiny autoencoder</td><td>TAEHV (taew2_2)</td><td>Decodes 33 frames in 18 ms instead of 3.8 s, at 25.8 dB against the full VAE's 31.2 dB.</td></tr>
+    <tr><td>Style keyframe</td><td>this project</td><td>The stream's first frame is made once with 20 guided steps and pinned; later frames attend to it.</td></tr>
+    <tr><td>Structured prompts</td><td>the model card</td><td>Cosmos 3 was trained on JSON captions. A scene sentence and a style preset are wrapped into that schema.</td></tr>
+  </table></div>
+
+  <h2 id="numbers">Numbers</h2>
+  <h3>Frames per second on a Colab L4, by setting</h3>
+  <div class="bars" role="img" aria-label="Bar chart of frames per second by setting">
+    <div class="barrow"><span>480p stock, 20 steps, guided</span><div class="track"><div class="fill ref" style="width:2.5%"></div></div><span class="v">1.0</span></div>
+    <div class="barrow"><span>480p, 4 steps, guided, no cache</span><div class="track"><div class="fill ref" style="width:5.3%"></div></div><span class="v">2.2</span></div>
+    <div class="barrow"><span>480p, 4 steps, no cache</span><div class="track"><div class="fill ref" style="width:11.4%"></div></div><span class="v">4.7</span></div>
+    <div class="barrow"><span>480p, 4 steps</span><div class="track"><div class="fill" style="width:37.7%"></div></div><span class="v">15.5</span></div>
+    <div class="barrow"><span>480p, 4 steps, 2 groups per pass</span><div class="track"><div class="fill" style="width:47.4%"></div></div><span class="v">19.5</span></div>
+    <div class="barrow"><span>480p, 2 steps</span><div class="track"><div class="fill" style="width:60%"></div></div><span class="v">24.6</span></div>
+    <div class="barrow"><span>480p, 1 step</span><div class="track"><div class="fill" style="width:85.7%"></div></div><span class="v">35.2</span></div>
+    <div class="barrow"><span>256p stock, 20 steps, guided</span><div class="track"><div class="fill ref" style="width:6.6%"></div></div><span class="v">2.7</span></div>
+    <div class="barrow"><span>256p, 4 steps</span><div class="track"><div class="fill" style="width:46.1%"></div></div><span class="v">18.9</span></div>
+    <div class="barrow"><span>256p, 2 steps</span><div class="track"><div class="fill" style="width:71%"></div></div><span class="v">29.1</span></div>
+    <div class="barrow"><span>256p, 1 step</span><div class="track"><div class="fill" style="width:100%"></div></div><span class="v">41.0</span></div>
+  </div>
+  <p class="muted">Grey: reference paths. Green: the stream engine with keyframe, cache and carry-over. Frames per second of output video; one pass yields 4 frames.</p>
+
+  <div class="tablewrap"><table>
+    <tr><th>Setting (832 × 480 unless noted)</th><th class="num">fps</th><th class="num">ms per 4 frames</th><th class="num">Flicker</th><th class="num">Follows camera</th></tr>
+    <tr><td>1 step</td><td class="num">35.2</td><td class="num">114</td><td class="num">0.99</td><td class="num">0.97</td></tr>
+    <tr><td>2 steps</td><td class="num">24.6</td><td class="num">162</td><td class="num">1.05</td><td class="num">0.97</td></tr>
+    <tr><td>4 steps</td><td class="num">15.5</td><td class="num">259</td><td class="num">1.12</td><td class="num">0.96</td></tr>
+    <tr><td>4 steps, 2 groups per pass</td><td class="num">19.5</td><td class="num">206</td><td class="num">0.98</td><td class="num">0.97</td></tr>
+    <tr><td>8 steps, guidance 3</td><td class="num">4.2</td><td class="num">952</td><td class="num">1.12</td><td class="num">0.95</td></tr>
+    <tr><td>20 steps, guidance 5, no cache (reference)</td><td class="num">0.97</td><td class="num">4103</td><td class="num">1.36</td><td class="num">0.96</td></tr>
+    <tr><td>448 × 256, 2 steps</td><td class="num">29.1</td><td class="num">137</td><td class="num">1.31</td><td class="num">0.92</td></tr>
+    <tr><td>448 × 256, 4 steps, 2 groups per pass</td><td class="num">34.9</td><td class="num">115</td><td class="num">1.16</td><td class="num">0.94</td></tr>
+  </table></div>
+  <p class="muted">Flicker: mean frame-to-frame change of the output divided by that of the camera. Follows camera: correlation of output
+  and camera brightness. Peak GPU memory 7.4 GB. A 4-step pass splits into 10 ms encode, 195 ms denoise, 47 ms cache fill, 8 ms decode.</p>
+
+  <h3>Two things the measurements showed</h3>
+  <ul>
+    <li><b>On the L4 a pass costs the same 38 ms at 112 tokens (256p) as at 390 tokens (480p).</b> At these sizes the GPU is bound by
+      per-operation overhead, not arithmetic, so 480p is nearly free there. A Mac is expected to scale with tokens instead.</li>
+    <li><b>Half precision is safe.</b> float16 agrees with float32 to 0.3% on the real weights despite the squared-ReLU activations,
+      which matters because float16 is the fast path on Apple GPUs.</li>
+  </ul>
+
+  <h2>What was tried and did not work</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Idea</th><th>Result</th></tr>
+    <tr><td>StreamDiffusion's free "self-negative" residual guidance</td><td>Unstable in this form: it pushes away from the camera latent and the error feeds back through the history. Output turns to colour noise at scale 1.5.</td></tr>
+    <tr><td>Reusing the last denoising step's keys as the cache (no extra pass)</td><td>Saves 17% of the time at 4 steps and adds speckle to textures. The extra clean pass is kept.</td></tr>
+    <tr><td>Carrying the previous output forward at 90 to 100%</td><td>The keyframe's features do not move with the face: eyes and mouth ghost and smear (<a href="media/show_carry_ghosting.mp4">clip</a>). Kept at 30%.</td></tr>
+    <tr><td>Noise level 0.8 and above</td><td>In flow matching the camera's structure is gone by then; few steps cannot rebuild it. Around 0.5 to 0.6 works.</td></tr>
+    <tr><td>Changing the time shift of the schedule (1 to 12)</td><td>No visible difference at 4 steps.</td></tr>
+    <tr><td>Guidance on every frame at 4 to 8 steps</td><td>Half the speed or less, slightly crisper, and pink smearing on faces at 8 steps. Not worth it without more steps.</td></tr>
+  </table></div>
+
+  <h2 id="run">Run it</h2>
+  <h3>On a Mac (Apple Silicon)</h3>
+  <pre><code>git clone https://github.com/grassyhilltop/electricsheep ~/devlocal/electricsheep
+open ~/devlocal/electricsheep/mac</code></pre>
+  <p>Double-click <code>Electric-Sheep.command</code>. The first run makes a Python environment and, after asking, downloads the
+  weights (6.8 GB, not gated) to <code>~/devlocal/models/nvidia/Cosmos3-Edge</code>. It then opens the studio at
+  <code>http://127.0.0.1:8790</code> with your camera. <code>Benchmark.command</code> times five settings on the demo clip and
+  writes <code>results/mac_bench.json</code>; that file is the measurement this project still lacks.</p>
+  <p class="muted">The Mac path is checked for correctness on Linux (MLX runs there too) but has not been run on a Mac. A first-run
+  error is possible; <code>ENGINE=torch</code> in front of the launcher switches to PyTorch on MPS as a fallback.</p>
+
+  <h3>From a Colab GPU</h3>
+  <p>Open the <a href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb">notebook</a>,
+  choose a GPU runtime, run all cells, and click the link it prints. The link opens the <a href="studio.html">studio</a> connected to
+  that GPU through a Cloudflare tunnel; the address and token ride after the <code>#</code>, which browsers do not send to servers.
+  The notebook releases the GPU after 20 idle minutes.</p>
+  <figure><img src="media/studio_live.jpg" alt="The studio page showing a camera pane and a Cosmos output pane with timing statistics" loading="lazy">
+    <figcaption>The studio connected to the Colab L4 through the tunnel, driven by a recorded clip as a stand-in camera. The model ran at
+    25 fps; the page showed 3.4 fps and said so, because the test browser sat behind a slow proxy. Speed on a home connection is not measured.</figcaption></figure>
+
+  <h2>How it was checked</h2>
+  <ul>
+    <li><b>Same maths as the reference.</b> The cached forward pass against <code>Cosmos3OmniTransformer.forward</code>, same weights and inputs,
+      float32: relative error 7 × 10⁻⁷, with and without a clean conditioning frame (<code>bench/equiv_test.py</code>).</li>
+    <li><b>MLX equals PyTorch.</b> Text tower, a cached generation pass, and a 6-frame stream with keyframe, guidance, carry-over and a sliding
+      window: 4 × 10⁻⁷ on a small random model, 0.14% per pass and at most 3.6% after six frames on the real weights in half precision
+      (<code>tests/test_mlx_parity.py</code>, run on MLX's CUDA build).</li>
+    <li><b>End to end.</b> Headless Chromium with a fake camera, through the tunnel to the Colab GPU and back.</li>
+  </ul>
+
+  <h2>What would make it good</h2>
+  <ol>
+    <li><b>Measure on the Mac.</b> Run <code>Benchmark.command</code>. My expectation, unmeasured: 256p at 2 steps lands near the 15 fps of
+      Diffusion Studio, and 480p is several times slower, because Apple GPUs will pay for the extra tokens where the L4 did not.</li>
+    <li><b>Distil Edge to a causal 4-step model.</b> NVIDIA's recipe for Nano (causal fine-tune, consistency distillation, then training on its
+      own outputs) is public in <code>nvidia/cosmos-framework</code>. This is the step that would bring back prompt-driven style at these speeds.</li>
+    <li><b>Feed structure, not pixels.</b> Cosmos3-Nano-Sim-Transfer takes an edge or depth video as control. Diffusion Studio already computes both;
+      a distilled Edge with that input would restyle while keeping geometry.</li>
+    <li><b>Cheaper passes on NVIDIA.</b> The L4 is overhead-bound, so compiling the pass and batching guidance into it should give a further gain.</li>
+  </ol>
+
+  <h2>Where Diffusion Studio went</h2>
+  <p>It was not deleted. It is in the private repository <code>grassyhilltop/tiny-cua</code> on the branch
+  <code>rlvr-transfer-eval</code> (not <code>main</code>), under <code>demo/fast-eyes/dev/research/diffusion/live/</code>, with the launcher
+  <code>Diffusion-Studio.command</code> and its hand-off note one folder up in <code>HANDOFF.md</code>.</p>
+
+  <h2>Sources</h2>
+  <ul>
+    <li><a href="https://huggingface.co/nvidia/Cosmos3-Edge">nvidia/Cosmos3-Edge</a> (4 B parameters, OpenMDW 1.1) and the
+      <a href="https://github.com/nvidia/cosmos">Cosmos repository</a>; <a href="https://huggingface.co/nvidia/Cosmos3-Nano-Sim-Transfer">Cosmos3-Nano-Sim-Transfer</a> for the distilled causal recipe.</li>
+    <li><a href="https://github.com/cumulo-autumn/StreamDiffusion">StreamDiffusion</a>, <a href="https://github.com/chenfengxu714/StreamDiffusionV2">StreamDiffusionV2</a>
+      and <a href="https://github.com/ochyai/streamdiffusion-mac">streamdiffusion-mac</a>.</li>
+    <li><a href="https://github.com/madebyollin/taehv">TAEHV</a> (taew2_2) for the tiny autoencoder; <a href="https://github.com/huggingface/diffusers">diffusers</a> for the reference implementation.</li>
+  </ul>
+  <p class="muted">Colab compute for all of the above: 4.0 units (about US$0.40), one L4 for 1 h 25 min.</p>
+</main>
+</body>
+</html>

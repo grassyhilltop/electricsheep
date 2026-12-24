@@ -1,0 +1,30 @@
+{
+ "vae_latent_shape": [
+  1,
+  48,
+  9,
+  16,
+  28
+ ],
+ "tae_latent_shape": [
+  1,
+  48,
+  9,
+  16,
+  28
+ ],
+ "mse_tae_vs_raw": 0.4399198293685913,
+ "mse_tae_vs_normalized": 0.12584128975868225,
+ "std_raw": 0.7554940581321716,
+ "std_norm": 1.2479207515716553,
+ "std_tae": 1.2168457508087158,
+ "tae_decode_s_raw": 0.04,
+ "tae_decode_psnr_raw": 18.21,
+ "tae_decode_s_normalized": 0.018,
+ "tae_decode_psnr_normalized": 25.84,
+ "vae_decode_s": 3.807,
+ "vae_decode_psnr": 31.17,
+ "vae_encode_s": 1.226,
+ "tae_encode_s": 0.273,
+ "frames": 33
+}

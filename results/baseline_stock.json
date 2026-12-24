@@ -1,0 +1,41 @@
+{
+  "gpu": "NVIDIA L4",
+  "load_s": 3.9,
+  "transformer_params_B": 3.37,
+  "prompt_tokens": 1893,
+  "runs": [
+    {
+      "name": "stock_448x256_49f_20s_cfg6.0",
+      "width": 448,
+      "height": 256,
+      "frames": 49,
+      "steps": 20,
+      "guidance": 6.0,
+      "seconds": 18.19,
+      "fps": 2.69,
+      "peak_gb": 8.94
+    },
+    {
+      "name": "stock_448x256_49f_4s_cfg1.0",
+      "width": 448,
+      "height": 256,
+      "frames": 49,
+      "steps": 4,
+      "guidance": 1.0,
+      "seconds": 5.25,
+      "fps": 9.33,
+      "peak_gb": 8.93
+    },
+    {
+      "name": "stock_832x480_49f_20s_cfg6.0",
+      "width": 832,
+      "height": 480,
+      "frames": 49,
+      "steps": 20,
+      "guidance": 6.0,
+      "seconds": 48.16,
+      "fps": 1.02,
+      "peak_gb": 12.16
+    }
+  ]
+}

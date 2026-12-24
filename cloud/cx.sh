@@ -9,7 +9,7 @@
 #   cloud/cx.sh status | usage | stop
 set -uo pipefail
 export PATH=/root/.local/bin:$PATH
-S=${ESHEEP_STATE_DIR:-/tmp/claude-0/s/221753949980/scratchpad/colab}; NAME=${ESHEEP_VM:-esheep}
+S=${ESHEEP_STATE_DIR:-${TMPDIR:-/tmp}/esheep-colab}; NAME=${ESHEEP_VM:-esheep}
 mkdir -p "$S"; C="colab --config $S/$NAME.state.json"
 redact() { grep -v -i keyring | sed -E 's/(token)=[^& ]*/\1=REDACTED/g'; }
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -60,7 +60,7 @@ subprocess.Popen(['bash', '-c', $(printf '%s' "$2" | python3 -c 'import sys,json
 print('started $name')
 PY
     ;;
-  sync) tar czf "$S/es.tgz" -C "$HERE/.." cosmos_stream bench cloud tests && timeout 300 $C upload -s "$NAME" "$S/es.tgz" /content/es.tgz 2>&1 | redact
+  sync) tar czf "$S/es.tgz" --exclude="docs/media/show_*" --exclude="__pycache__" -C "$HERE/.." cosmos_stream bench cloud tests docs && timeout 300 $C upload -s "$NAME" "$S/es.tgz" /content/es.tgz 2>&1 | redact
     runpy <<'PY'
 import subprocess, os
 os.makedirs('/content/es', exist_ok=True)

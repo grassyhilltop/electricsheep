@@ -1,0 +1,82 @@
+[
+ {
+  "prompt": "short prompt",
+  "text_tokens": 60,
+  "size": "448x256",
+  "latents": 1,
+  "gen_tokens": 112,
+  "ms_per_pass": 38.39
+ },
+ {
+  "prompt": "short prompt",
+  "text_tokens": 60,
+  "size": "448x256",
+  "latents": 3,
+  "gen_tokens": 336,
+  "ms_per_pass": 37.95
+ },
+ {
+  "prompt": "short prompt",
+  "text_tokens": 60,
+  "size": "448x256",
+  "latents": 8,
+  "gen_tokens": 896,
+  "ms_per_pass": 68.54
+ },
+ {
+  "prompt": "short prompt",
+  "text_tokens": 60,
+  "size": "832x480",
+  "latents": 1,
+  "gen_tokens": 390,
+  "ms_per_pass": 37.8
+ },
+ {
+  "prompt": "short prompt",
+  "text_tokens": 60,
+  "size": "832x480",
+  "latents": 3,
+  "gen_tokens": 1170,
+  "ms_per_pass": 102.13
+ },
+ {
+  "prompt": "structured prompt",
+  "text_tokens": 557,
+  "size": "448x256",
+  "latents": 1,
+  "gen_tokens": 112,
+  "ms_per_pass": 38.13
+ },
+ {
+  "prompt": "structured prompt",
+  "text_tokens": 557,
+  "size": "448x256",
+  "latents": 3,
+  "gen_tokens": 336,
+  "ms_per_pass": 38.34
+ },
+ {
+  "prompt": "structured prompt",
+  "text_tokens": 557,
+  "size": "448x256",
+  "latents": 8,
+  "gen_tokens": 896,
+  "ms_per_pass": 71.1
+ },
+ {
+  "prompt": "structured prompt",
+  "text_tokens": 557,
+  "size": "832x480",
+  "latents": 1,
+  "gen_tokens": 390,
+  "ms_per_pass": 38.98
+ },
+ {
+  "prompt": "structured prompt",
+  "text_tokens": 557,
+  "size": "832x480",
+  "latents": 3,
+  "gen_tokens": 1170,
+  "ms_per_pass": 104.12
+ }
+]

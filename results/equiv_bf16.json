@@ -1,0 +1,18 @@
+{
+ "dtype": "torch.bfloat16",
+ "text_tokens": 62,
+ "vision_tokens": 336,
+ "rope_max_abs_diff": 0.0,
+ "all_noisy": {
+  "max_abs_diff": 0.0,
+  "ref_abs_mean": 0.9174851775169373,
+  "rel_err": 0.0,
+  "cosine": 0.9999998211860657
+ },
+ "frame0_clean": {
+  "max_abs_diff": 0.140625,
+  "ref_abs_mean": 0.905427873134613,
+  "rel_err": 0.018231214955449104,
+  "cosine": 0.9998449087142944
+ }
+}

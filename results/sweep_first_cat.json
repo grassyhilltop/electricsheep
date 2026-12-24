@@ -1,0 +1,171 @@
+[
+  {
+    "name": "s2_replay",
+    "group": "main",
+    "prompt": "A dog walks on the grass, watercolor painting, soft washes of colour",
+    "config": {
+      "steps": 2,
+      "strength": 0.7,
+      "cache": "replay"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 68,
+    "prompt_cache_ms": 1912.0,
+    "ms_per_latent": 141.5,
+    "fps": 28.27,
+    "ms": {
+      "encode": 8.43,
+      "denoise": 85.32,
+      "replay": 39.71,
+      "decode": 7.15
+    },
+    "passes_per_latent": 3,
+    "frames": 81,
+    "flicker": 1.332,
+    "follow": 0.676,
+    "peak_gb": 6.5
+  },
+  {
+    "name": "s2_last",
+    "group": "main",
+    "prompt": "A dog walks on the grass, watercolor painting, soft washes of colour",
+    "config": {
+      "steps": 2,
+      "strength": 0.7,
+      "cache": "last_step"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 68,
+    "prompt_cache_ms": 40.5,
+    "ms_per_latent": 103.1,
+    "fps": 38.8,
+    "ms": {
+      "encode": 7.78,
+      "denoise": 87.32,
+      "replay": 0.0,
+      "decode": 7.12
+    },
+    "passes_per_latent": 2,
+    "frames": 81,
+    "flicker": 1.337,
+    "follow": 0.667,
+    "peak_gb": 6.5
+  },
+  {
+    "name": "s2_exact",
+    "group": "main",
+    "prompt": "A dog walks on the grass, watercolor painting, soft washes of colour",
+    "config": {
+      "steps": 2,
+      "strength": 0.7,
+      "cache": "exact"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 68,
+    "prompt_cache_ms": 41.5,
+    "ms_per_latent": 113.0,
+    "fps": 35.38,
+    "ms": {
+      "encode": 7.83,
+      "denoise": 97.07,
+      "replay": 0.0,
+      "decode": 7.39
+    },
+    "passes_per_latent": 2,
+    "frames": 81,
+    "flicker": 1.167,
+    "follow": 0.662,
+    "peak_gb": 6.38
+  },
+  {
+    "name": "s1_replay",
+    "group": "main",
+    "prompt": "A dog walks on the grass, watercolor painting, soft washes of colour",
+    "config": {
+      "steps": 1,
+      "strength": 0.6,
+      "cache": "replay"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 68,
+    "prompt_cache_ms": 42.2,
+    "ms_per_latent": 98.5,
+    "fps": 40.61,
+    "ms": {
+      "encode": 7.77,
+      "denoise": 44.31,
+      "replay": 38.59,
+      "decode": 6.96
+    },
+    "passes_per_latent": 2,
+    "frames": 81,
+    "flicker": 1.141,
+    "follow": 0.725,
+    "peak_gb": 6.5
+  },
+  {
+    "name": "s4_replay",
+    "group": "main",
+    "prompt": "A dog walks on the grass, watercolor painting, soft washes of colour",
+    "config": {
+      "steps": 4,
+      "strength": 0.8,
+      "cache": "replay"
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 68,
+    "prompt_cache_ms": 41.6,
+    "ms_per_latent": 216.6,
+    "fps": 18.46,
+    "ms": {
+      "encode": 7.68,
+      "denoise": 161.97,
+      "replay": 39.03,
+      "decode": 7.11
+    },
+    "passes_per_latent": 5,
+    "frames": 81,
+    "flicker": 1.56,
+    "follow": 0.622,
+    "peak_gb": 6.5
+  },
+  {
+    "name": "s4_replay_cfg3",
+    "group": "main",
+    "prompt": "A dog walks on the grass, watercolor painting, soft washes of colour",
+    "config": {
+      "steps": 4,
+      "strength": 0.8,
+      "cache": "replay",
+      "guidance": 3.0
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 68,
+    "prompt_cache_ms": 223.2,
+    "ms_per_latent": 378.9,
+    "fps": 10.56,
+    "ms": {
+      "encode": 7.73,
+      "denoise": 324.11,
+      "replay": 39.09,
+      "decode": 7.05
+    },
+    "passes_per_latent": 9,
+    "frames": 81,
+    "flicker": 1.604,
+    "follow": 0.618,
+    "peak_gb": 6.57
+  }
+]

@@ -63,6 +63,8 @@
         <label>Keyframe guidance <output id="oKeyGuidance"></output><input id="key_guidance" type="range" min="1" max="8" step="0.5" value="4"></label>
         <label>Guidance on every frame <output id="oGuidance"></output><input id="guidance" type="range" min="1" max="6" step="0.5" value="1"></label>
         <p class="hint">Guidance above 1 doubles the work per step. The keyframe is made once and pinned; every later frame looks back at it.</p>
+        <label>Carry-over from the previous output <output id="oFeedback"></output><input id="feedback" type="range" min="0" max="0.9" step="0.05" value="0.3"></label>
+        <p class="hint">Starts each group partly from the last output plus the camera's change. A little steadies the look; above about 0.6 moving faces ghost.</p>
         <label>History kept (frame groups) <output id="oWindow"></output><input id="window" type="range" min="0" max="12" step="1" value="4"></label>
         <label>Cache <select id="cache"><option value="replay">replay (cleanest)</option><option value="last_step">last step (fastest)</option><option value="exact">exact (no cache, slowest)</option></select></label>
         <label>Noise <select id="noise"><option value="fresh">fresh each group</option><option value="fixed">fixed</option></select></label>
@@ -77,9 +79,10 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const S = { ws: null, connected: false, running: false, stream: null, timer: null, queue: [], playTimer: null,
-  lastBurst: 0, burstGap: 400, burstN: 4, shown: [], lat: [], msLatent: 0, captureFps: 12, info: null, rec: null, chunks: [] };
+  lastBurst: 0, burstGap: 400, burstN: 4, shown: [], lat: [], msLatent: 0, captureFps: 12, info: null, rec: null, chunks: [],
+  inflight: [], groups: 1, skipped: 0 };
 const SLIDERS = [['strength', 'oStrength'], ['steps', 'oSteps'], ['chunk', 'oChunk'], ['key_steps', 'oKeySteps'],
-  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow']];
+  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback']];
 SLIDERS.forEach(([i, o]) => { const f = () => { $(o).textContent = $(i).value; }; $(i).addEventListener('input', f); f(); });
 
 function say(msg) { $('stats').textContent = msg; }
@@ -135,7 +138,7 @@ function onText(m) {
 }
 
 function showConfig(c) {
-  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window'].forEach(k => { if (k in c) { $(k).value = c[k]; } });
+  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback'].forEach(k => { if (k in c) { $(k).value = c[k]; } });
   SLIDERS.forEach(([i, o]) => { $(o).textContent = $(i).value; });
   ['cache', 'noise', 'style'].forEach(k => { if (c[k]) $(k).value = c[k]; });
   if (c.scene) $('scene').value = c.scene;
@@ -149,8 +152,8 @@ function applyConfig() {
   if (!S.connected) return;
   const [w, h] = $('size').value.split('x').map(Number);
   const m = { type: 'config', width: w, height: h, style: $('style').value, scene: $('scene').value, cache: $('cache').value, noise: $('noise').value };
-  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window'].forEach(k => { m[k] = Number($(k).value); });
-  S.ws.send(JSON.stringify(m)); S.queue.length = 0;
+  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback'].forEach(k => { m[k] = Number($(k).value); });
+  S.ws.send(JSON.stringify(m)); S.queue.length = 0; S.inflight.length = 0; S.lat.length = 0;
 }
 
 /* ---- output: frames arrive in bursts (4 per frame group); play them out evenly over the gap between bursts ---- */
@@ -160,10 +163,14 @@ async function onFrame(buf) {
   const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 4 + n)], { type: 'image/jpeg' }));
   if (head.i === 0) {
     const now = performance.now();
-    if (S.lastBurst) S.burstGap = 0.7 * S.burstGap + 0.3 * Math.min(now - S.lastBurst, 3000);
-    S.lastBurst = now; S.burstN = head.n; S.msLatent = head.ms.total; S.ms = head.ms; S.dropped = head.dropped;
-    const perGroup = Math.max(1, head.n / 4);
-    S.captureFps = Math.max(4, Math.min(30, 1000 / (S.burstGap / (4 * perGroup)) * 1.15));
+    /* Flow control: everything captured up to head.t has been used or dropped by the server. */
+    while (S.inflight.length && S.inflight[0] <= head.t) S.inflight.shift();
+    if (S.lastBurst && head.latent > 2) S.burstGap = 0.6 * S.burstGap + 0.4 * Math.min(now - S.lastBurst, 3000);
+    S.lastBurst = now; S.burstN = head.n; S.ms = head.ms; S.dropped = head.dropped;
+    if (head.latent > 1) {          // not the keyframe: send the camera a little faster than the engine can take it
+      S.msLatent = head.ms.total; S.groups = Math.max(1, Math.round(head.n / 4));
+      S.captureFps = Math.max(4, Math.min(30, 4 * S.groups / (head.ms.total / 1000) * 1.1));
+    }
   }
   S.queue.push({ bmp, t: head.t });
   while (S.queue.length > 3 * Math.max(4, S.burstN)) S.queue.shift().bmp.close();
@@ -181,7 +188,8 @@ function play() {
   const lat = S.lat.slice().sort((a, b) => a - b)[S.lat.length >> 1];
   $('outStat').textContent = `${fps.toFixed(1)} fps`;
   const ms = S.ms || {};
-  say(`${fps.toFixed(1)} fps out · ${S.msLatent.toFixed(0)} ms per pass (encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s · camera sent at ${S.captureFps.toFixed(0)} fps`);
+  const can = S.msLatent ? 4 * S.groups / (S.msLatent / 1000) : 0;
+  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s` + (fps < 0.7 * can ? ' · the connection is the limit' : ''));
   const gap = S.burstGap / Math.max(1, S.burstN);
   S.playTimer = setTimeout(play, Math.max(8, S.queue.length > S.burstN ? gap * 0.7 : gap));
 }
@@ -212,7 +220,7 @@ async function startSource() {
     await v.play();
   } catch (e) { fail(src === 'camera' ? 'The camera did not start: ' + e.message + '. Allow camera access for this page, or use the demo clip.' : 'The video did not start: ' + e.message); return; }
   S.running = true; $('btnStop').disabled = false; $('btnSnap').disabled = false; $('btnRec').disabled = false;
-  S.ws.send(JSON.stringify({ type: 'reset' }));
+  S.ws.send(JSON.stringify({ type: 'reset' })); S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0;
   capture();
 }
 
@@ -225,11 +233,15 @@ function capture() {
     if ($('mirror').checked && $('source').value === 'camera') { g.translate(c.width, 0); g.scale(-1, 1); }
     g.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); g.restore();
     const t = Date.now();
-    if (S.ws.bufferedAmount < 1_500_000) c.toBlob(async b => {
-      if (!b || !S.connected) return;
-      const body = new Uint8Array(8 + b.size); new DataView(body.buffer).setFloat64(0, t, true);
-      body.set(new Uint8Array(await b.arrayBuffer()), 8); S.ws.send(body);
-    }, 'image/jpeg', 0.85);
+    /* Send only while the link keeps up: at most two passes' worth of frames unanswered, and little waiting in the socket. */
+    if (S.inflight.length < 8 * S.groups + 2 && S.ws.bufferedAmount < 200_000) {
+      S.inflight.push(t);
+      c.toBlob(async b => {
+        if (!b || !S.connected) return;
+        const body = new Uint8Array(8 + b.size); new DataView(body.buffer).setFloat64(0, t, true);
+        body.set(new Uint8Array(await b.arrayBuffer()), 8); S.ws.send(body);
+      }, 'image/jpeg', 0.78);
+    } else { S.skipped++; }
     $('inStat').textContent = `${S.captureFps.toFixed(0)} fps`;
   }
   S.timer = setTimeout(capture, 1000 / S.captureFps);
@@ -259,7 +271,7 @@ $('btnDisconnect').onclick = () => S.ws && S.ws.close();
 $('btnStart').onclick = startSource;
 $('btnStop').onclick = stopSource;
 $('btnApply').onclick = applyConfig;
-$('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; } };
+$('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; } };
 $('btnSnap').onclick = snapshot; $('btnRec').onclick = record;
 $('source').onchange = () => { $('camRow').hidden = $('source').value !== 'camera'; if ($('source').value === 'file') $('file').click(); };
 $('file').onchange = () => { if (S.connected) startSource(); };

@@ -1,0 +1,20 @@
+{
+ "dtype": "fp16",
+ "model": "real",
+ "text_tokens": 61,
+ "text_tower_keys_rel_err": 0.001976856585768442,
+ "text_tower_values_rel_err": 0.0035175439555489305,
+ "positions_max_abs_diff": 0.0,
+ "gen_pass_rel_err": 0.0014459770405503935,
+ "gen_pass_cache_rel_err": 0.002350650307787991,
+ "stream_latent_rel_err": [
+  0.003802,
+  0.0177099,
+  0.0292484,
+  0.032047,
+  0.035794,
+  0.0326797
+ ],
+ "tolerance": 0.06,
+ "pass": true
+}

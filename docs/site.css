@@ -43,7 +43,8 @@ td.num, th.num { text-align: right; }
 figure { margin: 18px 0; }
 figure img, figure video { width: 100%; height: auto; display: block; border-radius: var(--radius); border: 1px solid var(--line); background: #000; }
 figcaption { color: var(--muted); font-size: .88rem; margin-top: 6px; }
-.vgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.vgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 14px; }
+.vgrid video { aspect-ratio: 1280 / 368; object-fit: contain; }
 .btn { display: inline-block; background: var(--accent); color: var(--accent-ink); font-weight: 650; padding: 9px 16px; border-radius: 8px; text-decoration: none; }
 .btn.ghost { background: none; color: var(--ink); border: 1px solid var(--line); }
 .cta { display: flex; gap: 10px; flex-wrap: wrap; margin: 18px 0 6px; }
