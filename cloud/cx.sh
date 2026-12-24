@@ -60,15 +60,15 @@ subprocess.Popen(['bash', '-c', $(printf '%s' "$2" | python3 -c 'import sys,json
 print('started $name')
 PY
     ;;
-  sync) tar czf "$S/es.tgz" -C "$HERE/.." cosmos_stream bench cloud && timeout 300 $C upload -s "$NAME" "$S/es.tgz" /content/es.tgz 2>&1 | redact
+  sync) tar czf "$S/es.tgz" -C "$HERE/.." cosmos_stream bench cloud tests && timeout 300 $C upload -s "$NAME" "$S/es.tgz" /content/es.tgz 2>&1 | redact
     runpy <<'PY'
 import subprocess, os
 os.makedirs('/content/es', exist_ok=True)
 print(subprocess.run('tar xzf /content/es.tgz -C /content/es && ls /content/es', shell=True, capture_output=True, text=True).stdout)
 PY
     ;;
-  put) timeout 300 $C upload -s "$NAME" "$1" "$2" 2>&1 | redact ;;
-  get) timeout 600 $C download -s "$NAME" "$1" "$2" 2>&1 | redact ;;
+  put) timeout "${CX_TIMEOUT:-300}" $C upload -s "$NAME" "$1" "$2" 2>&1 | redact ;;
+  get) timeout "${CX_TIMEOUT:-300}" $C download -s "$NAME" "$1" "$2" 2>&1 | redact ;;
   status) runpy <<'PY'
 import os, subprocess
 if os.path.exists('/content/heartbeat'): os.utime('/content/heartbeat')

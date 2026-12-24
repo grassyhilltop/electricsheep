@@ -9,7 +9,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cosmos_stream.engine import CosmosStream, StreamConfig
 
-dtype = {"bf16": torch.bfloat16, "fp32": torch.float32}[sys.argv[1] if len(sys.argv) > 1 else "fp32"]
+dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}[sys.argv[1] if len(sys.argv) > 1 else "fp32"]
 eng = CosmosStream("/content/models/Cosmos3-Edge", "/content/models/taehv", StreamConfig(width=448, height=256), dtype=dtype)
 tr, dev = eng.tr, eng.device
 ids = eng._tokenize("A dog walks on the grass, watercolor painting")
@@ -21,7 +21,11 @@ t = 700.0
 pos_vis = eng._positions(list(range(T)), L)
 pos = torch.cat([torch.arange(L, dtype=torch.float32, device=dev).unsqueeze(0).expand(3, -1), pos_vis], 1)
 text = eng._run_text_tower(ids)
-res = {"dtype": str(dtype), "text_tokens": L, "vision_tokens": T * n}
+ref_cos, ref_sin = tr.rotary_emb(position_ids=pos.unsqueeze(1), device=dev, dtype=torch.float32)
+eng_dtype, eng.dtype = eng.dtype, torch.float32
+my_cos, my_sin = eng._rope(pos); eng.dtype = eng_dtype
+rope_err = max((ref_cos.squeeze(0) - my_cos.squeeze(1)).abs().max().item(), (ref_sin.squeeze(0) - my_sin.squeeze(1)).abs().max().item())
+res = {"dtype": str(dtype), "text_tokens": L, "vision_tokens": T * n, "rope_max_abs_diff": rope_err}
 for case, clean_frames in (("all_noisy", 0), ("frame0_clean", 1)):
     noisy = torch.arange(clean_frames, T, device=dev)
     idx = torch.arange(L + clean_frames * n, L + T * n, device=dev)

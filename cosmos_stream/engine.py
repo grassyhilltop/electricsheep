@@ -52,8 +52,14 @@ class StreamConfig:
     rcfg: float = 1.0                 # residual guidance against the camera latent itself (StreamDiffusion's
                                       # "self-negative" R-CFG); > 1 pushes away from the input, costs no extra pass
     chunk: int = 1                    # latent frames denoised together per call (latency = 4*chunk frames)
+    key_steps: int = 0                # > 0: the stream's first latent (the pinned style keyframe every later frame
+    key_strength: float = 0.6         #      attends to) is made with its own, slower settings
+    key_guidance: float = 1.0
+    key_shift: float | None = None
     noise: str = "fresh"              # "fresh" noise per latent frame, or "fixed" (same noise every frame)
-    feedback: float = 0.0             # blend of the previous output latent into the camera latent
+    feedback: float = 0.0             # how much each frame starts from the previous output instead of the camera
+    feedback_mode: str = "delta"      # "delta": previous output + the camera latent's change since then (carries the
+                                      # style forward, injects only motion); "blend": plain mix with the previous output
     seed: int = 0
     add_templates: bool = True        # append the duration/resolution sentences the model was trained with
     template_seconds: float = 5.0     # duration reported in the template
@@ -101,8 +107,8 @@ class CosmosStream:
         if device is None:
             device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
         self.device = torch.device(device)
-        if dtype is None:
-            dtype = torch.bfloat16 if self.device.type == "cuda" else torch.float32
+        if dtype is None:   # half precision on GPUs (bf16 is what NVIDIA tested; fp16 checks out within 0.3%)
+            dtype = {"cuda": torch.bfloat16, "mps": torch.float16}.get(self.device.type, torch.float32)
         self.dtype = dtype
         model_dir = Path(model_dir)
         self.tok = AutoTokenizer.from_pretrained(model_dir / "text_tokenizer")
@@ -111,6 +117,13 @@ class CosmosStream:
         self.hd, self.p, self.zc = c.head_dim, c.latent_patch_size, c.latent_channel
         self.margin, self.base_fps, self.t_scale = c.unified_3d_mrope_temporal_modality_margin, float(c.base_fps), c.timestep_scale
         self._temb_dtype = next(self.tr.time_embedder.parameters()).dtype
+        half = c.head_dim // 2
+        self._inv_freq = (1.0 / (c.rope_theta ** (torch.arange(0, c.head_dim, 2, dtype=torch.float32) / c.head_dim))).to(self.device)
+        axes = list(c.rope_axes_dim)
+        sel = torch.zeros(half, dtype=torch.long)
+        sel[1:axes[1] * 3:3] = 1
+        sel[2:axes[2] * 3:3] = 2
+        self._axis_sel = sel.to(self.device)
         self.gqa_native = self.device.type == "cuda"
         self.kv_groups = c.num_attention_heads // c.num_key_value_heads
 
@@ -142,6 +155,7 @@ class CosmosStream:
         self.gen = torch.Generator(device="cpu").manual_seed(self.cfg.seed)
         self._fixed_noise = None
         self._prev_out = None
+        self._prev_cam = None
         self._pending = None
 
     @property
@@ -167,9 +181,16 @@ class CosmosStream:
         return torch.tensor(ids, dtype=torch.long, device=self.device)
 
     def _rope(self, pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """pos: [3, N] float positions -> cos, sin of shape [N, 1, head_dim]."""
-        cos, sin = self.tr.rotary_emb(position_ids=pos.unsqueeze(1), device=self.device, dtype=self.dtype)
-        return cos.squeeze(0).unsqueeze(1), sin.squeeze(0).unsqueeze(1)
+        """pos: [3, N] float (time, row, col) positions -> cos, sin of shape [N, 1, head_dim].
+
+        Interleaved multi-axis rotary embedding, as in Cosmos3VLTextRotaryEmbedding: every frequency slot uses the
+        time position, except slots 1, 4, 7, ... (row) and 2, 5, 8, ... (column) within the first 3*axes_dim slots.
+        Computed in float32: bfloat16 cannot tell neighbouring positions apart beyond 256.
+        """
+        freqs = pos.float().unsqueeze(-1) * self._inv_freq            # [3, N, hd/2]
+        f = torch.where(self._axis_sel == 1, freqs[1], torch.where(self._axis_sel == 2, freqs[2], freqs[0]))
+        emb = torch.cat((f, f), dim=-1)                               # [N, hd]
+        return emb.cos().to(self.dtype).unsqueeze(1), emb.sin().to(self.dtype).unsqueeze(1)
 
     @staticmethod
     def _rot(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -212,7 +233,8 @@ class CosmosStream:
         """Run the text tower once and cache its keys/values. Call again any time to change the prompt live."""
         self.prompt = prompt
         self._text = self._run_text_tower(self._tokenize(prompt))
-        self._text_neg = self._run_text_tower(self._tokenize(negative_prompt)) if self.cfg.guidance != 1.0 else None
+        need_neg = self.cfg.guidance != 1.0 or (self.cfg.key_steps > 0 and self.cfg.key_guidance != 1.0)
+        self._text_neg = self._run_text_tower(self._tokenize(negative_prompt)) if need_neg else None
 
     # ------------------------------------------------------------------ generation tower
     def _positions(self, slots: list[int], L: int) -> torch.Tensor:
@@ -352,14 +374,25 @@ class CosmosStream:
         assert self._text is not None, "call set_prompt() first"
         tm = tm or Timings()
         n_new = z_in.shape[1] if z_in is not None else (n_new or cfg.chunk)
-        sig = list(cfg.sigmas) if cfg.sigmas else flow_sigmas(cfg.steps, cfg.strength if z_in is not None else 1.0, cfg.shift)
+        guidance = cfg.guidance
+        if self.n_latents == 0 and cfg.key_steps > 0:          # the keyframe
+            sig = flow_sigmas(cfg.key_steps, cfg.key_strength if z_in is not None else 1.0, cfg.key_shift or cfg.shift)
+            guidance = cfg.key_guidance
+        else:
+            sig = list(cfg.sigmas) if cfg.sigmas else flow_sigmas(cfg.steps, cfg.strength if z_in is not None else 1.0, cfg.shift)
+        use_neg = self._text_neg is not None and guidance != 1.0
         shape = (self.zc, n_new, cfg.height // 16, cfg.width // 16)
         eps = self._noise(shape)
         if z_in is None:
             x = eps.clone()
         else:
+            z_cam = z_in
             if cfg.feedback > 0 and self._prev_out is not None:
-                z_in = (1 - cfg.feedback) * z_in + cfg.feedback * self._prev_out[:, -1:]
+                carried = self._prev_out[:, -1:]
+                if cfg.feedback_mode == "delta":
+                    carried = carried + (z_cam - self._prev_cam)
+                z_in = (1 - cfg.feedback) * z_cam + cfg.feedback * carried
+            self._prev_cam = z_cam[:, -1:]
             x = (1 - sig[0]) * z_in + sig[0] * eps
         x = self._patchify(x)
         ref = self._patchify(z_in) if (z_in is not None and cfg.rcfg != 1.0) else None
@@ -370,16 +403,16 @@ class CosmosStream:
 
         exact = cfg.cache == "exact"
         if exact:
-            ctx = (self._text[0], self._text[1]); ctx_neg = (self._text_neg[0], self._text_neg[1]) if self._text_neg else None
+            ctx = (self._text[0], self._text[1]); ctx_neg = (self._text_neg[0], self._text_neg[1]) if use_neg else None
             clean = torch.cat(self.hist.latents, 0) if self.hist.latents else x[:0]
             pos = self._positions(slots_hist + slots_new, L)
-            pos_neg = self._positions(slots_hist + slots_new, self._text_neg[2]) if self._text_neg else None
+            pos_neg = self._positions(slots_hist + slots_new, self._text_neg[2]) if use_neg else None
         else:
             ctx = self._context(self._text, slots_hist)
-            ctx_neg = self._context(self._text_neg, slots_hist) if self._text_neg else None
+            ctx_neg = self._context(self._text_neg, slots_hist) if use_neg else None
             clean = x[:0]
             pos = self._positions(slots_new, L)
-            pos_neg = self._positions(slots_new, self._text_neg[2]) if self._text_neg else None
+            pos_neg = self._positions(slots_new, self._text_neg[2]) if use_neg else None
         n_clean = clean.shape[0]
 
         kv = None
@@ -391,7 +424,7 @@ class CosmosStream:
             tm.passes += 1
             if ctx_neg is not None:
                 v_neg, _ = self._gen_forward(xin, n_clean, s, pos_neg, ctx_neg[0], ctx_neg[1])
-                v = v_neg + cfg.guidance * (v - v_neg); tm.passes += 1
+                v = v_neg + guidance * (v - v_neg); tm.passes += 1
             if ref is not None:
                 v_self = (x - ref) / max(s, 1e-3)          # the velocity that would return the camera latent itself
                 v = v_self + cfg.rcfg * (v - v_self)

@@ -1,0 +1,11 @@
+torch>=2.5
+mlx>=0.26
+diffusers @ git+https://github.com/huggingface/diffusers.git
+transformers>=4.50
+safetensors
+huggingface_hub
+aiohttp
+pillow
+numpy
+imageio
+imageio-ffmpeg

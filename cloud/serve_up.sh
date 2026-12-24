@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# On a GPU VM (Colab): start the stream server and a Cloudflare quick tunnel, detached.
+#   bash cloud/serve_up.sh            -> writes /content/out/studio_link.txt when the tunnel answers
+# Gates, because a public address can spend GPU time: every stream needs the token in /content/esheep_token
+# (mode 600, made here if absent, never logged); one client at a time; the server touches /content/heartbeat only
+# while frames flow, so cloud/vm_guard.sh releases an idle VM; sessions end after MAX_MINUTES.
+set -uo pipefail
+OUT=/content/out; ES=${ES:-/content/es}; PORT=${PORT:-8790}; mkdir -p "$OUT"
+MODEL=${MODEL:-/content/models/Cosmos3-Edge}; TAE=${TAE:-/content/models/taehv}
+SITE=${SITE:-https://grassyhilltop.github.io/electricsheep/docs/studio.html}
+log() { echo "$(date -u +%FT%TZ) serve: $*" >> "$OUT/status.log"; }
+if [ ! -s /content/esheep_token ]; then (umask 077; python3 -c "import secrets; print(secrets.token_urlsafe(24))" > /content/esheep_token); fi
+chmod 600 /content/esheep_token
+if ! command -v cloudflared >/dev/null; then
+  curl -fsSL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared
+fi
+pkill -f "cosmos_stream.server" 2>/dev/null; pkill -f "cloudflared tunnel" 2>/dev/null; sleep 1
+cd "$ES"
+nohup python3 -m cosmos_stream.server --model "$MODEL" --taehv "$TAE" --host 127.0.0.1 --port "$PORT" --token-file /content/esheep_token \
+  --heartbeat /content/heartbeat --max-minutes "${MAX_MINUTES:-120}" --width "${WIDTH:-832}" --height "${HEIGHT:-480}" \
+  > "$OUT/server.log" 2>&1 &
+log "server starting"
+for i in $(seq 1 120); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 1; done
+curl -s "http://127.0.0.1:$PORT/health" >/dev/null || { log "server FAIL"; tail -5 "$OUT/server.log"; exit 1; }
+log "server ok"
+nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" > "$OUT/tunnel.log" 2>&1 &
+URL=""
+for i in $(seq 1 60); do URL=$(grep -a -o -m1 'https://[a-z0-9-]*\.trycloudflare\.com' "$OUT/tunnel.log" || true); [ -n "$URL" ] && break; sleep 1; done
+[ -n "$URL" ] || { log "tunnel FAIL"; exit 1; }
+echo "$URL" > "$OUT/tunnel_url.txt"; log "tunnel $URL"
+# The token travels after the '#': browsers never send that part to a web server. The file is mode 600 and not logged.
+(umask 077; echo "$SITE#server=$URL&token=$(cat /content/esheep_token)" > /content/studio_link.txt)
+echo "Tunnel: $URL"
+echo "Open the link in /content/studio_link.txt (it carries the token after the #). A new address can take a few minutes to answer."

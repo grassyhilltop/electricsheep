@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Electric Sheep Studio: live Cosmos 3</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="studio">
+<header class="bar">
+  <a class="brand" href="index.html">Electric Sheep</a>
+  <span class="sub">live Cosmos 3 studio</span>
+  <span id="chip" class="chip off">not connected</span>
+</header>
+
+<main class="studio-grid">
+  <section class="stage">
+    <div class="panes">
+      <figure><canvas id="cin" width="448" height="256"></canvas><figcaption>Camera <span id="inStat"></span></figcaption></figure>
+      <figure><canvas id="cout" width="448" height="256"></canvas><figcaption>Cosmos 3 <span id="outStat"></span></figcaption></figure>
+    </div>
+    <div class="stats" id="stats" aria-live="polite">Connect to a server, then start a source.</div>
+    <div id="error" class="error" hidden></div>
+    <div class="row">
+      <button id="btnKey" disabled title="Throw away the history and make a new style keyframe from the current frame">New keyframe</button>
+      <button id="btnSnap" disabled>Snapshot</button>
+      <button id="btnRec" disabled>Record</button>
+      <label class="check"><input type="checkbox" id="mirror" checked> Mirror camera</label>
+    </div>
+  </section>
+
+  <aside class="controls">
+    <fieldset>
+      <legend>1. Server</legend>
+      <label>Address <input id="server" type="url" placeholder="https://….trycloudflare.com or http://127.0.0.1:8790" autocomplete="off"></label>
+      <label>Token <input id="token" type="password" placeholder="only for a remote server" autocomplete="off"></label>
+      <div class="row"><button id="btnConnect" class="primary">Connect</button><button id="btnDisconnect" disabled>Disconnect</button></div>
+      <p class="hint" id="serverHint">On your Mac, the launcher opens this page already connected. For a Colab GPU, open the link the notebook prints.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>2. Source</legend>
+      <label>Input <select id="source"><option value="camera">Camera</option><option value="clip">Demo clip (no camera needed)</option><option value="file">Video file…</option></select></label>
+      <label id="camRow">Camera <select id="camera"></select></label>
+      <input type="file" id="file" accept="video/*" hidden>
+      <div class="row"><button id="btnStart" class="primary" disabled>Start</button><button id="btnStop" disabled>Stop</button></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>3. Look</legend>
+      <label>Style <select id="style"></select></label>
+      <label>Scene (what the camera sees) <textarea id="scene" rows="2">A person in a room, seen by a webcam.</textarea></label>
+      <label>Strength <output id="oStrength"></output><input id="strength" type="range" min="0.2" max="0.95" step="0.05" value="0.6"></label>
+      <p class="hint">How much noise is added to each camera frame. Around 0.5 keeps the scene; above 0.75 the model mostly invents.</p>
+      <label>Steps per frame group <output id="oSteps"></output><input id="steps" type="range" min="1" max="12" step="1" value="4"></label>
+      <label>Frame groups per pass <output id="oChunk"></output><input id="chunk" type="range" min="1" max="4" step="1" value="1"></label>
+      <p class="hint">One group is 4 frames. More groups per pass is faster per frame but adds 4 frames of delay each.</p>
+      <label>Size <select id="size"><option value="448x256">448 × 256 (fastest)</option><option value="640x352">640 × 352</option><option value="832x480">832 × 480</option></select></label>
+      <details>
+        <summary>Keyframe and guidance</summary>
+        <label>Keyframe steps <output id="oKeySteps"></output><input id="key_steps" type="range" min="0" max="30" step="1" value="20"></label>
+        <label>Keyframe strength <output id="oKeyStrength"></output><input id="key_strength" type="range" min="0.3" max="0.95" step="0.05" value="0.7"></label>
+        <label>Keyframe guidance <output id="oKeyGuidance"></output><input id="key_guidance" type="range" min="1" max="8" step="0.5" value="4"></label>
+        <label>Guidance on every frame <output id="oGuidance"></output><input id="guidance" type="range" min="1" max="6" step="0.5" value="1"></label>
+        <p class="hint">Guidance above 1 doubles the work per step. The keyframe is made once and pinned; every later frame looks back at it.</p>
+        <label>History kept (frame groups) <output id="oWindow"></output><input id="window" type="range" min="0" max="12" step="1" value="4"></label>
+        <label>Cache <select id="cache"><option value="replay">replay (cleanest)</option><option value="last_step">last step (fastest)</option><option value="exact">exact (no cache, slowest)</option></select></label>
+        <label>Noise <select id="noise"><option value="fresh">fresh each group</option><option value="fixed">fixed</option></select></label>
+      </details>
+      <div class="row"><button id="btnApply" disabled class="primary">Apply</button></div>
+    </fieldset>
+  </aside>
+</main>
+<video id="video" playsinline muted hidden></video>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const S = { ws: null, connected: false, running: false, stream: null, timer: null, queue: [], playTimer: null,
+  lastBurst: 0, burstGap: 400, burstN: 4, shown: [], lat: [], msLatent: 0, captureFps: 12, info: null, rec: null, chunks: [] };
+const SLIDERS = [['strength', 'oStrength'], ['steps', 'oSteps'], ['chunk', 'oChunk'], ['key_steps', 'oKeySteps'],
+  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow']];
+SLIDERS.forEach(([i, o]) => { const f = () => { $(o).textContent = $(i).value; }; $(i).addEventListener('input', f); f(); });
+
+function say(msg) { $('stats').textContent = msg; }
+function fail(msg) { const e = $('error'); e.textContent = msg; e.hidden = !msg; }
+function chip(text, on) { const c = $('chip'); c.textContent = text; c.className = 'chip ' + (on ? 'on' : 'off'); }
+
+/* The server address and token may arrive after the "#": browsers never send that part to a web server.
+   They are read once, kept for this tab only, and removed from the address bar. */
+(function fromFragment() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const saved = JSON.parse(sessionStorage.getItem('esheep') || '{}');
+  const sameOrigin = location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname);
+  $('server').value = h.get('server') || saved.server || (sameOrigin ? location.origin : '');
+  $('token').value = h.get('token') || saved.token || '';
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (sameOrigin && !h.get('server')) setTimeout(connect, 50);     // the local launcher: connect right away
+})();
+
+function wsUrl(server) {
+  const u = new URL(server.trim());
+  if (u.username || u.password) throw new Error('Leave names and passwords out of the address.');
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.pathname = u.pathname.replace(/\/+$/, '') + '/ws'; u.hash = ''; u.search = '';
+  return u.toString();
+}
+
+function connect() {
+  fail('');
+  let url;
+  try { url = wsUrl($('server').value); } catch (e) { fail('That address does not look right: ' + e.message); return; }
+  if (S.ws) S.ws.close();
+  chip('connecting…', false);
+  const ws = new WebSocket(url); ws.binaryType = 'arraybuffer'; S.ws = ws;
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: $('token').value.trim() }));
+  ws.onmessage = ev => (typeof ev.data === 'string' ? onText(JSON.parse(ev.data)) : onFrame(ev.data));
+  ws.onerror = () => { if (!S.connected) fail('Could not reach the server. A new Colab address can take a few minutes to start answering.'); };
+  ws.onclose = () => { const was = S.connected; S.connected = false; chip('not connected', false); stopSource();
+    ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = true);
+    if (was) say('Disconnected.'); };
+}
+
+function onText(m) {
+  if (m.type === 'hello') {
+    S.connected = true; S.info = m.info;
+    try { sessionStorage.setItem('esheep', JSON.stringify({ server: $('server').value.trim(), token: $('token').value.trim() })); } catch (e) {}
+    chip(`${m.info.model} · ${m.info.engine} · ${m.info.device}`, true);
+    const st = $('style'); st.innerHTML = '';
+    m.info.styles.forEach(s => { const o = document.createElement('option'); o.value = o.textContent = s; st.appendChild(o); });
+    showConfig(m.info.config);
+    ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = false);
+    say('Connected. Choose a source and press Start.');
+  } else if (m.type === 'config') { showConfig(m.config);
+  } else if (m.type === 'error') { fail(m.message); }
+}
+
+function showConfig(c) {
+  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window'].forEach(k => { if (k in c) { $(k).value = c[k]; } });
+  SLIDERS.forEach(([i, o]) => { $(o).textContent = $(i).value; });
+  ['cache', 'noise', 'style'].forEach(k => { if (c[k]) $(k).value = c[k]; });
+  if (c.scene) $('scene').value = c.scene;
+  const size = `${c.width}x${c.height}`;
+  if (![...$('size').options].some(o => o.value === size)) { const o = document.createElement('option'); o.value = o.textContent = size; $('size').appendChild(o); }
+  $('size').value = size;
+  for (const id of ['cin', 'cout']) { if ($(id).width !== c.width || $(id).height !== c.height) { $(id).width = c.width; $(id).height = c.height; } }
+}
+
+function applyConfig() {
+  if (!S.connected) return;
+  const [w, h] = $('size').value.split('x').map(Number);
+  const m = { type: 'config', width: w, height: h, style: $('style').value, scene: $('scene').value, cache: $('cache').value, noise: $('noise').value };
+  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window'].forEach(k => { m[k] = Number($(k).value); });
+  S.ws.send(JSON.stringify(m)); S.queue.length = 0;
+}
+
+/* ---- output: frames arrive in bursts (4 per frame group); play them out evenly over the gap between bursts ---- */
+async function onFrame(buf) {
+  const dv = new DataView(buf), n = dv.getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
+  const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 4 + n)], { type: 'image/jpeg' }));
+  if (head.i === 0) {
+    const now = performance.now();
+    if (S.lastBurst) S.burstGap = 0.7 * S.burstGap + 0.3 * Math.min(now - S.lastBurst, 3000);
+    S.lastBurst = now; S.burstN = head.n; S.msLatent = head.ms.total; S.ms = head.ms; S.dropped = head.dropped;
+    const perGroup = Math.max(1, head.n / 4);
+    S.captureFps = Math.max(4, Math.min(30, 1000 / (S.burstGap / (4 * perGroup)) * 1.15));
+  }
+  S.queue.push({ bmp, t: head.t });
+  while (S.queue.length > 3 * Math.max(4, S.burstN)) S.queue.shift().bmp.close();
+  if (!S.playTimer) play();
+}
+
+function play() {
+  const item = S.queue.shift();
+  if (!item) { S.playTimer = null; return; }
+  const c = $('cout'); c.getContext('2d').drawImage(item.bmp, 0, 0, c.width, c.height); item.bmp.close();
+  const now = performance.now();
+  S.shown.push(now); while (S.shown.length > 40) S.shown.shift();
+  S.lat.push(Date.now() - item.t); while (S.lat.length > 40) S.lat.shift();
+  const fps = S.shown.length > 1 ? 1000 * (S.shown.length - 1) / (now - S.shown[0]) : 0;
+  const lat = S.lat.slice().sort((a, b) => a - b)[S.lat.length >> 1];
+  $('outStat').textContent = `${fps.toFixed(1)} fps`;
+  const ms = S.ms || {};
+  say(`${fps.toFixed(1)} fps out · ${S.msLatent.toFixed(0)} ms per pass (encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s · camera sent at ${S.captureFps.toFixed(0)} fps`);
+  const gap = S.burstGap / Math.max(1, S.burstN);
+  S.playTimer = setTimeout(play, Math.max(8, S.queue.length > S.burstN ? gap * 0.7 : gap));
+}
+
+/* ---- input ---- */
+async function listCameras() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    const sel = $('camera'), keep = sel.value; sel.innerHTML = '';
+    devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Camera ${i + 1}`; sel.appendChild(o); });
+    if (keep) sel.value = keep;
+  } catch (e) { /* no devices API */ }
+}
+
+async function startSource() {
+  fail(''); stopSource();
+  const v = $('video'), src = $('source').value;
+  try {
+    if (src === 'camera') {
+      const dev = $('camera').value;
+      S.stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: dev ? { exact: dev } : undefined, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+      v.srcObject = S.stream; v.removeAttribute('src'); listCameras();
+    } else if (src === 'clip') { v.srcObject = null; v.src = 'media/demo_input.mp4'; v.loop = true;
+    } else {
+      const f = $('file').files[0]; if (!f) { $('file').click(); return; }
+      v.srcObject = null; v.src = URL.createObjectURL(f); v.loop = true;
+    }
+    await v.play();
+  } catch (e) { fail(src === 'camera' ? 'The camera did not start: ' + e.message + '. Allow camera access for this page, or use the demo clip.' : 'The video did not start: ' + e.message); return; }
+  S.running = true; $('btnStop').disabled = false; $('btnSnap').disabled = false; $('btnRec').disabled = false;
+  S.ws.send(JSON.stringify({ type: 'reset' }));
+  capture();
+}
+
+function capture() {
+  if (!S.running) return;
+  const v = $('video'), c = $('cin'), g = c.getContext('2d');
+  if (v.videoWidth && S.connected) {
+    const s = Math.max(c.width / v.videoWidth, c.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+    g.save();
+    if ($('mirror').checked && $('source').value === 'camera') { g.translate(c.width, 0); g.scale(-1, 1); }
+    g.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); g.restore();
+    const t = Date.now();
+    if (S.ws.bufferedAmount < 1_500_000) c.toBlob(async b => {
+      if (!b || !S.connected) return;
+      const body = new Uint8Array(8 + b.size); new DataView(body.buffer).setFloat64(0, t, true);
+      body.set(new Uint8Array(await b.arrayBuffer()), 8); S.ws.send(body);
+    }, 'image/jpeg', 0.85);
+    $('inStat').textContent = `${S.captureFps.toFixed(0)} fps`;
+  }
+  S.timer = setTimeout(capture, 1000 / S.captureFps);
+}
+
+function stopSource() {
+  S.running = false; clearTimeout(S.timer);
+  if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+  const v = $('video'); v.pause();
+  $('btnStop').disabled = true;
+}
+
+/* ---- snapshot and recording of the output pane ---- */
+function snapshot() { const a = document.createElement('a'); a.href = $('cout').toDataURL('image/png'); a.download = 'electric-sheep.png'; a.click(); }
+function record() {
+  if (S.rec) { S.rec.stop(); return; }
+  const stream = $('cout').captureStream(30); S.chunks = [];
+  S.rec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm' });
+  S.rec.ondataavailable = e => S.chunks.push(e.data);
+  S.rec.onstop = () => { const b = new Blob(S.chunks, { type: S.rec.mimeType }); const a = document.createElement('a');
+    a.href = URL.createObjectURL(b); a.download = 'electric-sheep.' + (S.rec.mimeType.includes('mp4') ? 'mp4' : 'webm'); a.click(); S.rec = null; $('btnRec').textContent = 'Record'; };
+  S.rec.start(); $('btnRec').textContent = 'Stop recording';
+}
+
+$('btnConnect').onclick = connect;
+$('btnDisconnect').onclick = () => S.ws && S.ws.close();
+$('btnStart').onclick = startSource;
+$('btnStop').onclick = stopSource;
+$('btnApply').onclick = applyConfig;
+$('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; } };
+$('btnSnap').onclick = snapshot; $('btnRec').onclick = record;
+$('source').onchange = () => { $('camRow').hidden = $('source').value !== 'camera'; if ($('source').value === 'file') $('file').click(); };
+$('file').onchange = () => { if (S.connected) startSource(); };
+['style', 'size'].forEach(id => $(id).addEventListener('change', applyConfig));
+['strength', 'steps', 'chunk'].forEach(id => $(id).addEventListener('change', applyConfig));
+listCameras();
+</script>
+</body>
+</html>
