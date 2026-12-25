@@ -1,0 +1,9 @@
+{
+ "engine": "torch (Cosmos student v2), 640x352, T4",
+ "frames_sent": 61,
+ "frames_back": 57,
+ "fps_end_to_end": 34.31,
+ "engine_ms_per_4_frames": 73.02,
+ "errors": [],
+ "note": "bench/ws_client.py against python -m cosmos_stream.server on the same VM: JPEG frames in, JPEG frames out"
+}

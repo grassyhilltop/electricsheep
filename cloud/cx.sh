@@ -34,7 +34,7 @@ case $cmd in
     runpy <<PY
 import subprocess, os
 os.makedirs('/content/out', exist_ok=True)
-env = dict(os.environ, CAP_MIN='${CAP_MIN:-180}', IDLE_MIN='${IDLE_MIN:-30}')
+env = dict(os.environ, CAP_MIN='${CAP_MIN:-180}', IDLE_MIN='${IDLE_MIN:-30}', SETUP_MODEL='${SETUP_MODEL:-edge}')
 subprocess.Popen(['bash', '/content/vm_guard.sh'], start_new_session=True, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 subprocess.Popen(['bash', '/content/vm_setup.sh'], start_new_session=True, env=env, stdout=open('/content/out/setup.log', 'w'), stderr=subprocess.STDOUT)
 print('guard + setup started')

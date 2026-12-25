@@ -23,6 +23,8 @@ ap.add_argument("--prompt", default="A person sits at a desk in a room and waves
 ap.add_argument("--frames", type=int, default=61); ap.add_argument("--tag", default="")
 ap.add_argument("--low-vram", type=int, default=1); ap.add_argument("--device", default=None); ap.add_argument("--dtype", default=None)
 ap.add_argument("--compile", action="store_true")
+ap.add_argument("--wan-vae", action="store_true", help="also run each entry with the real Wan 2.2 VAE for the control latents and the "
+                "decode (slow, whole clip at once): tells an engine problem from a TAEHV one. Needs vae/ weights in the model folder")
 args = ap.parse_args()
 out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
 luma = lambda x: 0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2]
@@ -34,7 +36,7 @@ for entry in json.loads(Path(args.sweep).read_text()):
     cfg = TransferConfig(**entry)
     if eng is None:
         t0 = time.time()
-        eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram))
+        eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram), full_vae=args.wan_vae)
         print(f"loaded on {eng.device} ({eng.dtype}) in {time.time() - t0:.1f}s", flush=True)
         if args.compile:
             eng.compile()
@@ -66,6 +68,19 @@ for entry in json.loads(Path(args.sweep).read_text()):
     results.append(r); print(json.dumps(r), flush=True)
     write_video(str(out / f"{name}{args.tag}.mp4"), video, cfg.fps)
     sheets.setdefault(group, [("clip (not shown to the model)", src), ("control", control[:n])]).append((f"{name} {r['fps']}fps", video))
+    if args.wan_vae:
+        with torch.no_grad():
+            eng.reset(); nf = 1 + 4 * ((src.shape[0] - 1) // 4); mean, std = eng.lat_mean.view(1, -1, 1, 1, 1), eng.lat_std.view(1, -1, 1, 1, 1)
+            c = control[:nf]
+            if cfg.control != "edge":
+                c = ((c - c.amin()) / (c.amax() - c.amin()).clamp(min=1e-6)).expand(-1, 3, -1, -1)
+            x = (c * 2 - 1).permute(1, 0, 2, 3).unsqueeze(0).to(eng.device, torch.float32)
+            zc = ((eng.vae.encode(x).latent_dist.mode() - mean) / std)[0]                     # [C, T', h, w], the space the model works in
+            zr = torch.cat([eng.generate_latent(zc[:, j:j + 1]) for j in range(zc.shape[1])], 1)
+            d = eng.vae.decode(zr[None].float() * std + mean).sample
+            wv = ((d[0].permute(1, 0, 2, 3) + 1) / 2).clamp(0, 1).cpu()
+        write_video(str(out / f"{name}{args.tag}_wanvae.mp4"), wv, cfg.fps)
+        sheets[group].append((f"{name} with the Wan VAE", wv))
     (out / f"results{args.tag}.json").write_text(json.dumps(results, indent=2))
 for group, rows in sheets.items():
     contact_sheet(rows, str(out / f"sheet_{group}{args.tag}.jpg"))

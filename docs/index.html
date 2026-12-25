@@ -28,9 +28,9 @@
 
   <div class="kpis">
     <div class="kpi"><b>83 fps</b><span>Cosmos student at 448 × 256 on a Colab T4, compiled (49 to 67 eager); 28 to 31 fps at 832 × 480</span></div>
-    <div class="kpi"><b>50×</b><span>the student against its 20-step teacher on the same GPU (66.7 vs 1.28 fps)</span></div>
+    <div class="kpi"><b>45 to 49 fps</b><span>the student at 640 × 352, one pass per 4 frames, on the same T4 where its 20-step teacher does 0.8</span></div>
     <div class="kpi"><b>22.8 → 2.5</b><span>warp error of SD-Turbo once fixed noise and the frame memory are added (the camera clip itself: 1.3)</span></div>
-    <div class="kpi"><b>2.5</b><span>warp error of the Cosmos student at 832 × 480: the two routes are equally steady</span></div>
+    <div class="kpi"><b>2.4 to 2.7</b><span>warp error of the Cosmos student: the two routes are equally steady</span></div>
   </div>
   <p class="muted">Round two ran on a Colab T4 in half precision (25 Dec 2026): the only GPU Colab would allocate, and one session at a time.
   Clips are 61 to 97 frames; the people in them were generated with Cosmos, so nobody real appears. Numbers are in
@@ -38,24 +38,36 @@
 
   <h2>Route A: a distilled Cosmos 3 student</h2>
   <p>The plain model needs about 20 guided steps per frame group. A small adapter (46 MB, in the repository) was trained so that
-  <b>one pass</b> lands where the slow teacher lands. Top left: camera. Top right: the plain model given one pass. Bottom left: the
-  student, one pass. Bottom right: the teacher. The clip was not in the training set.</p>
+  <b>one pass</b> lands where the slow teacher lands. The clip below was not in the training set.</p>
   <div class="vgrid">
-    <figure><video src="media/show_student_256.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:896/512"></video>
-      <figcaption><b>448 × 256 on a T4.</b> Plain model, one pass: 66.9 fps, unusable. Student, one pass: 66.7 fps. Teacher: 1.28 fps.</figcaption></figure>
+    <figure><video src="media/show_student_352.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:1536/288"></video>
+      <figcaption><b>640 × 352 on a T4.</b> Camera; student with one pass per 4 frames (45 to 49 fps); student with two steps (28 fps).</figcaption></figure>
     <figure><video src="media/show_student_480.mp4" controls muted loop playsinline preload="metadata"></video>
-      <figcaption><b>832 × 480, student, one pass: 28 to 31 fps on a T4.</b> The adapter was trained at 448 × 256 only; it carries over to
-      larger sizes and looks best there.</figcaption></figure>
+      <figcaption><b>832 × 480, one pass: 27.5 fps on a T4.</b> The adapter was trained at 640 × 352 only and carries over to other sizes.</figcaption></figure>
   </div>
+  <div class="tablewrap"><table>
+    <tr><th>Student on a T4, half precision</th><th class="num">fps</th><th class="num">Warp error</th><th class="num">Flicker</th></tr>
+    <tr><td>448 × 256, one pass</td><td class="num">61 to 64</td><td class="num">2.5</td><td class="num">1.04 to 1.07</td></tr>
+    <tr><td>640 × 352, one pass</td><td class="num">45 to 49</td><td class="num">2.6 to 2.7</td><td class="num">1.12 to 1.14</td></tr>
+    <tr><td>640 × 352, two steps</td><td class="num">28.5</td><td class="num">2.5</td><td class="num">1.07</td></tr>
+    <tr><td>832 × 480, one pass</td><td class="num">27.5</td><td class="num">2.4</td><td class="num">1.00 to 1.02</td></tr>
+    <tr><td>Its teacher, 640 × 352, 20 guided steps</td><td class="num">0.8</td><td class="num"></td><td class="num">1.26</td></tr>
+  </table></div>
+  <p class="muted">Eager PyTorch. With <code>torch.compile</code> the 448 × 256 stream reached 83 fps and 832 × 480 31 fps (measured with the first adapter;
+  the adapter is merged into the weights and does not change the cost).</p>
   <ul>
     <li><b>How it was trained.</b> 15 webcam-like clips generated with Cosmos, a teacher that denoises 3 frame groups jointly with 20 guided steps,
-      then 3,000 updates of a rank-32 adapter through the model's own short KV cache (one pinned frame + two recent). About 15 minutes on a T4.
-      On a held-out clip the student's one-pass result is 38% closer to the teacher than the plain model's (latent error 0.114 against 0.182).</li>
-    <li><b>The teacher had to be changed.</b> One frame group at a time makes a poor teacher even at 20 guided steps: frames after the first smear.
-      Letting the teacher look ahead across 3 groups fixed it. The student stays causal.</li>
-    <li><b>One pass is both fastest and best.</b> The extra cache pass that helped the plain model makes the student worse (it was not needed after training).</li>
-    <li><b>Limits.</b> The look is one mild "animated" restyle: changing the style prompt changes almost nothing, because the teacher itself only held
-      two looks. A 16-layer pruned student reaches 94 to 100 fps but faces smear; the full 28 layers are the default. 320 × 192 is too small for faces.</li>
+      then 3,000 updates of a rank-32 adapter through the model's own short KV cache (one pinned frame + two recent). 16 minutes on a T4, after
+      28 minutes of teacher runs. On the held-out clip the student's one-pass result is 45% closer to the teacher than the plain model's (latent error 0.067 against 0.122).</li>
+    <li><b>Two students were trained.</b> The first learned from a 448 × 256 teacher and came out mild (top left: camera, top right: plain model with one pass,
+      bottom left: first student, bottom right: its teacher: <a href="media/show_student_256.mp4">clip</a>). The second, shipped one learned from a
+      640 × 352 teacher and is cleaner and more stylised at every size.</li>
+    <li><b>Two things about the teacher mattered.</b> One frame group at a time makes a poor teacher even at 20 guided steps: frames after the first smear.
+      It has to look ahead across 3 groups (the student stays causal). And a long, detailed description of the scene pulls the teacher back to a
+      photographic look; a short generic sentence, which is what the live server sends, lets the style words act.</li>
+    <li><b>Limits.</b> It is still one "animated character" look: larger eyes, smoothed skin, simplified shading. The style prompt nudges it (the Pixar
+      prompt gives the roundest eyes) but does not switch looks, because the teacher's own style fades after the first second of a clip.
+      Expressions soften: a broad smile comes back as a closed one. A 16-layer pruned student reaches 94 to 100 fps but faces smear.</li>
   </ul>
 
   <h2>Route B: SD-Turbo with depth control and a memory</h2>
@@ -82,9 +94,9 @@
   <h2>Which route for what</h2>
   <div class="tablewrap"><table>
     <tr><th></th><th>Cosmos student</th><th>SD-Turbo + depth + memory</th><th>Cosmos3-Nano-Sim-Transfer</th></tr>
-    <tr><td>Styling</td><td>one mild look, prompt barely matters</td><td>strong, set by the prompt</td><td>generates from depth or edges + caption (untested here)</td></tr>
-    <tr><td>Steadiness (warp error)</td><td>2.5 at 480p, 3.0 at 352p</td><td>2.2 to 2.9</td><td>trained for it</td></tr>
-    <tr><td>Speed measured</td><td>28 to 83 fps on a T4</td><td>5 to 6 fps on a T4</td><td>NVIDIA: 14.6 fps on an H100</td></tr>
+    <tr><td>Styling</td><td>one clean "animated" look, prompt nudges it</td><td>strong, set by the prompt</td><td>generates from depth or edges + caption (untested here)</td></tr>
+    <tr><td>Steadiness (warp error)</td><td>2.4 to 2.7</td><td>2.2 to 2.9</td><td>trained for it</td></tr>
+    <tr><td>Speed measured</td><td>27 to 64 fps on a T4 (83 compiled at 448 × 256)</td><td>5 to 6 fps on a T4</td><td>NVIDIA: 14.6 fps on an H100</td></tr>
     <tr><td>M5 Max, estimated</td><td>camera rate (30 fps) with room to spare at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480</td><td>12 to 14 fps in PyTorch; about 18 with a Core ML build</td><td>2.5 to 5 fps</td></tr>
     <tr><td>Input</td><td>camera pixels</td><td>camera pixels + depth</td><td>depth, edges or segmentation only</td></tr>
     <tr><td>State</td><td>trained, shipped, launcher</td><td>shipped, launcher</td><td>engine written and checked for mechanics; needs a 24 GB+ GPU to test</td></tr>
@@ -97,14 +109,19 @@
   <p>The studio has a third source next to camera and clip: a small three.js world of primitives with a moving camera
   (<a href="world.html">open it alone</a>). The engine keeps objects and geometry stable; the model only has to repaint.
   With the SD-Turbo engine the scene's exact depth is sent beside the colour image, so nothing has to be estimated.</p>
+  <figure><video src="media/show_world.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:1152/448"></video>
+    <figcaption>Top: the scene, its depth, the Cosmos student. Bottom: SD-Turbo from depth and a prompt, with fresh noise per frame and with fixed noise + memory.</figcaption></figure>
   <ul>
-    <li><b>Cosmos student:</b> holds the scene rock steady but repaints almost nothing: primitives stay primitives. It starts from the pixels, and flat-shaded
-      pixels are what it returns.</li>
-    <li><b>SD-Turbo with depth:</b> repaints freely from depth + prompt; fixed noise and the memory keep the result from changing frame to frame.
-      A first attempt failed for a mundane reason worth knowing: a depth render over the camera's whole near-to-far range is almost black, and the
+    <li><b>Cosmos student:</b> holds the scene steady (warp error 0.9 against 0.3 for the render itself) but repaints almost nothing: primitives stay
+      primitives. It starts from the pixels, and flat-shaded pixels are what it returns.</li>
+    <li><b>SD-Turbo with depth:</b> turns the primitives into a wooden room with a figure, a table and a tree. Fixed noise and the memory bring the
+      warp error from far above 20 down to 2.4 at one pass per frame. More passes add texture and cost steadiness: 3.7 at two, 4.3 at four
+      (5.4, 2.9 and 1.6 fps on the T4). Objects whose silhouette is ambiguous can still change identity as the camera orbits (the cone turns from a
+      tree into a figure).</li>
+    <li>A first attempt failed for a mundane reason worth knowing: a depth render over the camera's whole near-to-far range is almost black, and the
       ControlNet then invents a layout. The depth pass now uses a range that hugs the scene, and supplied depth is stretched to the full range.</li>
     <li><b>Nano-Sim-Transfer</b> is NVIDIA's version of exactly this idea: it takes only depth, edges or segmentation plus a caption. Its engine is written
-      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included) and waits for a GPU large enough to test.</li>
+      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included). NANO_SITE</li>
   </ul>
 
   <h2>Speed work</h2>
@@ -117,8 +134,8 @@
   <ul>
     <li>TensorRT and compile land together, as NVIDIA's own numbers for similar transformers predict. TensorRT's fused attention layer needs an Ampere-class
       GPU or newer and refused the T4 until attention was written as matmul and softmax. Its remaining upside is FP8 on newer cards.</li>
-    <li>Whole stream, student at 448 × 256 on the T4: 49 to 67 fps eager, 83 fps compiled. At 832 × 480 the T4 is bound by arithmetic and compile adds little (28 to 31 fps).</li>
-    <li>Only one tower of Cosmos 3 works at a time, so <code>low_vram</code> keeps the other in CPU memory (Edge 3.5 GB on the GPU instead of 6.7; Nano 14 instead of 30).</li>
+    <li>Whole stream at 448 × 256 on the T4: 49 to 67 fps eager, 83 fps compiled. At 832 × 480 the T4 is bound by arithmetic and compile adds little (28 to 31 fps).</li>
+    <li>Only one tower of Cosmos 3 works at a time, so <code>low_vram</code> keeps the other in CPU memory: 2.85 GB on the GPU instead of 5.99 for Edge, same output, same speed, 3.9 s per prompt change (for Nano that would be 14 GB instead of 30).</li>
     <li>On the Mac the transformer belongs on the GPU through MLX: the M5's per-core neural accelerators are used by MLX from macOS 26.2. The Neural Engine is not a fit
       for a 1.4 B-parameter tower. Details and sources: <a href="https://github.com/grassyhilltop/electricsheep/blob/main/docs/RESEARCH.md">RESEARCH.md</a>.</li>
   </ul>
@@ -255,7 +272,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
       (<code>tests/test_mlx_parity.py</code>, run on MLX's CUDA build).</li>
     <li><b>End to end.</b> Headless Chromium with a fake camera, through the tunnel to the Colab GPU and back (round one). In round two the
       SD-Turbo engine was driven through the real server on the T4 by a headless client (<code>bench/ws_client.py</code>), with the webcam clip and with
-      the 3D scene's colour and depth; the studio page itself was tested against a mock engine.</li>
+      the 3D scene's colour and depth; the Cosmos student likewise (34 fps end to end at 640 × 352). The studio page itself was tested against a mock engine.</li>
     <li><b>The student adapter in MLX.</b> Merging the adapter and dropping layers gives the same result in MLX and PyTorch (3 × 10⁻⁷ on a small model).
       With the real weights this pair was not compared: two copies do not fit a T4.</li>
     <li><b>Nano-Sim-Transfer.</b> Prompt string equal to NVIDIA's reference example; PyTorch and MLX engines agree to 2 × 10⁻⁷ over a stream with

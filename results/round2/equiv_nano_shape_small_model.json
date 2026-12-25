@@ -1,0 +1,19 @@
+{
+ "dtype": "torch.float32",
+ "text_tokens": 51,
+ "vision_tokens": 24,
+ "rope_max_abs_diff": 0.0,
+ "all_noisy": {
+  "max_abs_diff": 7.152557373046875e-07,
+  "ref_abs_mean": 0.47801604866981506,
+  "rel_err": 2.5226555067092704e-07,
+  "cosine": 1.0
+ },
+ "frame0_clean": {
+  "max_abs_diff": 5.960464477539062e-07,
+  "ref_abs_mean": 0.4773355722427368,
+  "rel_err": 2.3767115919781645e-07,
+  "cosine": 1.0
+ },
+ "note": "Small random model with Nano-Sim-Transfer's architecture switches (gated SiLU MLP, query/key norm in the text tower, no extra key norm, rope theta 5e6), CPU float32. Checks the restructured forward against Cosmos3OmniTransformer.forward; says nothing about the real weights."
+}

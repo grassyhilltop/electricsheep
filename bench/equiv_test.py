@@ -3,14 +3,17 @@
 Same weights, same inputs: text + three latent frames in one sequence. The reference runs both towers jointly;
 CosmosStream runs the text tower once, caches its keys/values, then runs only the generation tower.
 Case A: all frames noisy. Case B: frame 0 clean (image-to-video conditioning). They must agree to rounding error."""
-import json, sys
+import json, os, sys
 from pathlib import Path
 import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cosmos_stream.engine import CosmosStream, StreamConfig
 
 dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}[sys.argv[1] if len(sys.argv) > 1 else "fp32"]
-eng = CosmosStream("/content/models/Cosmos3-Edge", "/content/models/taehv", StreamConfig(width=448, height=256), dtype=dtype)
+# ES_MODEL / ES_TAEHV / ES_SIZE / ES_DEVICE point the test at another checkpoint of the same class (e.g. a Nano-shaped one)
+_w, _h = (int(v) for v in os.environ.get("ES_SIZE", "448x256").split("x"))
+eng = CosmosStream(os.environ.get("ES_MODEL", "/content/models/Cosmos3-Edge"), os.environ.get("ES_TAEHV", "/content/models/taehv"),
+                   StreamConfig(width=_w, height=_h), dtype=dtype, device=os.environ.get("ES_DEVICE"))
 tr, dev = eng.tr, eng.device
 ids = eng._tokenize("A dog walks on the grass, watercolor painting")
 L, T = ids.shape[0], 3
@@ -41,4 +44,5 @@ for case, clean_frames in (("all_noisy", 0), ("frame0_clean", 1)):
     res[case] = {"max_abs_diff": (a - b).abs().max().item(), "ref_abs_mean": a.abs().mean().item(),
                  "rel_err": ((a - b).norm() / a.norm()).item(), "cosine": torch.nn.functional.cosine_similarity(a.flatten(), b.flatten(), dim=0).item()}
 print(json.dumps(res, indent=1))
-Path("/content/out").mkdir(exist_ok=True); Path(f"/content/out/equiv_{sys.argv[1] if len(sys.argv) > 1 else 'fp32'}.json").write_text(json.dumps(res, indent=1))
+_out = Path(os.environ.get("ES_OUT", "/content/out")); _out.mkdir(parents=True, exist_ok=True)
+(_out / f"equiv_{sys.argv[1] if len(sys.argv) > 1 else 'fp32'}.json").write_text(json.dumps(res, indent=1))

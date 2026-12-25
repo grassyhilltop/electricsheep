@@ -1,0 +1,27 @@
+{
+ "input": "/content/clips/world_rgb.mp4",
+ "frames": 97,
+ "size": [
+  640,
+  352
+ ],
+ "valid_fraction": 0.804,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 0.292,
+   "flicker": 1.0
+  },
+  "world_v2_anime_v2": {
+   "warp_error": 0.932,
+   "flicker": 2.877
+  },
+  "world_v2_comic_v2": {
+   "warp_error": 0.943,
+   "flicker": 2.92
+  },
+  "world_v2_pixar_v2": {
+   "warp_error": 0.939,
+   "flicker": 2.892
+  }
+ }
+}

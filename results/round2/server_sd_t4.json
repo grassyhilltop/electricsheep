@@ -1,0 +1,14 @@
+{
+ "engine": "sd (SD-Turbo + depth + bank), 512x512, T4, 4 passes per frame (the server default at the time; now 1), GPU shared with another job",
+ "webcam": {
+  "frames_sent": 46,
+  "frames_back": 45,
+  "errors": []
+ },
+ "world_colour_and_depth_side_by_side": {
+  "frames_sent": 46,
+  "frames_back": 45,
+  "errors": []
+ },
+ "note": "functional test only: the timings are not representative"
+}

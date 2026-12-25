@@ -1,0 +1,51 @@
+{
+ "input": "/content/clips/webcam_person.mp4",
+ "frames": 121,
+ "size": [
+  640,
+  352
+ ],
+ "valid_fraction": 0.991,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 1.095,
+   "flicker": 1.0
+  },
+  "anime_1pass_256_v2": {
+   "warp_error": 2.452,
+   "flicker": 1.043
+  },
+  "anime_1pass_352_v2": {
+   "warp_error": 2.625,
+   "flicker": 1.121
+  },
+  "anime_1pass_480_v2": {
+   "warp_error": 2.363,
+   "flicker": 0.998
+  },
+  "comic_1pass_352_v2": {
+   "warp_error": 2.637,
+   "flicker": 1.129
+  },
+  "photo_1pass_352_v2": {
+   "warp_error": 2.6,
+   "flicker": 1.112
+  },
+  "pixar_1pass_256_v2": {
+   "warp_error": 2.514,
+   "flicker": 1.067
+  },
+  "pixar_1pass_352_v2": {
+   "warp_error": 2.68,
+   "flicker": 1.144
+  },
+  "pixar_1pass_480_v2": {
+   "warp_error": 2.397,
+   "flicker": 1.015
+  },
+  "pixar_2step_352_v2": {
+   "warp_error": 2.487,
+   "flicker": 1.068
+  }
+ }
+}

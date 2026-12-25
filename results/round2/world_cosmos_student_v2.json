@@ -1,0 +1,95 @@
+[
+  {
+    "name": "world_v2_pixar_v2",
+    "group": "world_v2",
+    "student_steps": 1,
+    "lora": "v2.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 790,
+    "prompt_cache_ms": 390.9,
+    "ms_per_latent": 90.0,
+    "fps": 44.43,
+    "ms": {
+      "encode": 13.92,
+      "denoise": 63.23,
+      "replay": 0.0,
+      "decode": 11.13
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 2.809,
+    "follow": 0.972,
+    "peak_gb": 6.2
+  },
+  {
+    "name": "world_v2_anime_v2",
+    "group": "world_v2",
+    "student_steps": 1,
+    "lora": "v2.safetensors",
+    "compiled": false,
+    "prompt": "[structured: anime] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 722,
+    "prompt_cache_ms": 176.4,
+    "ms_per_latent": 81.6,
+    "fps": 49.04,
+    "ms": {
+      "encode": 12.02,
+      "denoise": 57.04,
+      "replay": 0.0,
+      "decode": 11.17
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 2.799,
+    "follow": 0.971,
+    "peak_gb": 6.19
+  },
+  {
+    "name": "world_v2_comic_v2",
+    "group": "world_v2",
+    "student_steps": 1,
+    "lora": "v2.safetensors",
+    "compiled": false,
+    "prompt": "[structured: comic] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 743,
+    "prompt_cache_ms": 178.6,
+    "ms_per_latent": 82.6,
+    "fps": 48.43,
+    "ms": {
+      "encode": 11.52,
+      "denoise": 58.04,
+      "replay": 0.0,
+      "decode": 11.17
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 2.842,
+    "follow": 0.971,
+    "peak_gb": 6.19
+  }
+]

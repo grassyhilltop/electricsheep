@@ -1,0 +1,17 @@
+{
+ "low_vram": {
+  "after_prompt_gb": 2.85,
+  "peak_gb": 5.91,
+  "set_prompt_s": 3.85,
+  "fps": 51.1,
+  "out_mean": 0.44378
+ },
+ "both_towers": {
+  "after_prompt_gb": 5.99,
+  "peak_gb": 6.3,
+  "set_prompt_s": 0.05,
+  "fps": 49.6,
+  "out_mean": 0.44378
+ },
+ "max_abs_diff_between_modes": 0.0
+}
