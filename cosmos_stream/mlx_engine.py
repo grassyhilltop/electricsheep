@@ -24,7 +24,8 @@ DTYPES = {"fp16": mx.float16, "fp32": mx.float32, "bf16": mx.bfloat16, None: Non
 
 class CosmosStreamMLX:
     def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, dtype: str | None = None,
-                 tae_device: str | None = None, compile: bool = True, lora: str | None = None, low_mem: bool = False):
+                 tae_device: str | None = None, compile: bool = True, lora: str | None = None, low_mem: bool = False,
+                 quant: str | None = None):
         import torch
         from transformers import AutoTokenizer
 
@@ -50,6 +51,13 @@ class CosmosStreamMLX:
         self.low_mem, self._tdir = low_mem, model_dir / "transformer"
         self.w = self._load_weights(self._tdir, "gen" if low_mem else "all")
         self.lora_meta = self._merge_lora(lora) if lora else {}
+        # quant: store the generation tower's big matrices in fewer bits (after the adapter is merged). "8", "6", "4":
+        # MLX's affine scheme, one scale and offset per 64 weights; "mxfp8", "mxfp4", "nvfp4": its block floating-point
+        # schemes. This always saves memory (Edge's tower: 2.8 GB at 16 bits, 1.5 GB at 8, 0.8 GB at 4). Whether it is
+        # FASTER on a given Mac has to be measured (mac/bench_mac.py does): the GPU still multiplies in floating point.
+        self.q, self.quant = {}, None
+        if quant and str(quant) not in ("16", "none", "fp16"):
+            self._quantize_gen(str(quant))
         half = self.hd // 2
         self._inv_freq = mx.array((1.0 / (c["rope_theta"] ** (np.arange(0, self.hd, 2, dtype=np.float32) / self.hd))).astype(np.float32))
         axes = list(c.get("rope_axes_dim") or (c.get("rope_scaling") or {}).get("mrope_section") or [24, 20, 20])
@@ -92,6 +100,28 @@ class CosmosStreamMLX:
         mx.eval(w)
         return w
 
+    GEN_MATRICES = (".self_attn.add_q_proj.weight", ".self_attn.add_k_proj.weight", ".self_attn.add_v_proj.weight",
+                    ".self_attn.to_add_out.weight", ".mlp_moe_gen.up_proj.weight", ".mlp_moe_gen.down_proj.weight",
+                    ".mlp_moe_gen.gate_proj.weight")
+
+    def _quantize_gen(self, quant: str):
+        mode, bits, group = ("affine", int(quant), 64) if quant.isdigit() else (quant, None, None)
+        self.quant = {"mode": mode, "bits": bits, "group_size": group}
+        before = after = 0
+        for name in [k for k in self.w if k.endswith(self.GEN_MATRICES)]:
+            w = self.w.pop(name); before += w.nbytes
+            parts = mx.quantize(w, group_size=group, bits=bits, mode=mode)
+            mx.eval(*parts); self.q[name] = parts; after += sum(p.nbytes for p in parts)
+        self.quant["gb_before"], self.quant["gb_after"] = round(before / 2**30, 2), round(after / 2**30, 2)
+
+    def _mm(self, x: mx.array, name: str) -> mx.array:
+        """x @ W.T for a generation-tower matrix, from the quantized copy if there is one."""
+        q = self.q.get(name)
+        if q is None:
+            return x @ self.w[name].T
+        return mx.quantized_matmul(x, q[0], scales=q[1], biases=q[2] if len(q) > 2 else None, transpose=True,
+                                   group_size=self.quant["group_size"], bits=self.quant["bits"], mode=self.quant["mode"])
+
     def _merge_lora(self, path: str) -> dict:
         """Fold a distilled adapter into the weights: W += B @ A (float32), as cosmos_stream.lora.merge_lora does."""
         sd, md = mx.load(path, return_metadata=True)
@@ -133,11 +163,11 @@ class CosmosStreamMLX:
         return (x32 * mx.rsqrt(mx.mean(x32 * x32, axis=-1, keepdims=True) + self.eps) * weight).astype(self.dtype)
 
     def _mlp(self, x: mx.array, pre: str) -> mx.array:
-        up = x @ self.w[pre + ".up_proj.weight"].T
+        up = self._mm(x, pre + ".up_proj.weight")
         if self.relu2:
-            return mx.square(mx.maximum(up, 0)) @ self.w[pre + ".down_proj.weight"].T
-        gate = x @ self.w[pre + ".gate_proj.weight"].T
-        return (gate * mx.sigmoid(gate) * up) @ self.w[pre + ".down_proj.weight"].T
+            return self._mm(mx.square(mx.maximum(up, 0)), pre + ".down_proj.weight")
+        gate = self._mm(x, pre + ".gate_proj.weight")
+        return self._mm(gate * mx.sigmoid(gate) * up, pre + ".down_proj.weight")
 
     def _rope(self, pos: mx.array):
         """pos [3, N] float32 -> cos, sin [N, 1, hd] in the working dtype (see engine.CosmosStream._rope)."""
@@ -226,14 +256,14 @@ class CosmosStreamMLX:
         for j, i in enumerate(self._ids):
             a = f"layers.{i}.self_attn."
             g = self._rms(h, w[f"layers.{i}.input_layernorm_moe_gen.weight"])
-            k = self._rms((g @ w[a + "add_k_proj.weight"].T).reshape(N, self.Hkv, hd), w[a + "norm_added_k.weight"])
-            v = (g @ w[a + "add_v_proj.weight"].T).reshape(N, self.Hkv, hd).transpose(1, 0, 2)
+            k = self._rms(self._mm(g, a + "add_k_proj.weight").reshape(N, self.Hkv, hd), w[a + "norm_added_k.weight"])
+            v = self._mm(g, a + "add_v_proj.weight").reshape(N, self.Hkv, hd).transpose(1, 0, 2)
             ks.append(k.transpose(1, 0, 2)); vs.append(v)
-            q = self._rot(self._rms((g @ w[a + "add_q_proj.weight"].T).reshape(N, self.H, hd), w[a + "norm_added_q.weight"]), cos, sin)
+            q = self._rot(self._rms(self._mm(g, a + "add_q_proj.weight").reshape(N, self.H, hd), w[a + "norm_added_q.weight"]), cos, sin)
             kr = self._rot(k, cos, sin).transpose(1, 0, 2)
             if ctx_k is not None:
                 kr, v = mx.concatenate([ctx_k[j], kr], axis=1), mx.concatenate([ctx_v[j], v], axis=1)
-            h = h + self._attend(q, kr, v) @ w[a + "to_add_out.weight"].T
+            h = h + self._mm(self._attend(q, kr, v), a + "to_add_out.weight")
             h = h + self._mlp(self._rms(h, w[f"layers.{i}.post_attention_layernorm_moe_gen.weight"]), f"layers.{i}.mlp_moe_gen")
         return h, ks, vs
 

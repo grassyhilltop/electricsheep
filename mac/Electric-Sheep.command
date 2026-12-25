@@ -14,6 +14,8 @@
 #   LORA= ./Electric-Sheep.command             the plain model, no student
 #   ENGINE=torch ./Electric-Sheep.command      PyTorch on MPS instead of MLX (slower; the fallback)
 #   DTYPE=fp32  ./Electric-Sheep.command       full precision (slower, if half precision ever misbehaves)
+#   QUANT=8 ./Electric-Sheep.command           8-bit weights for the generation tower (or 4, mxfp8, mxfp4): half the memory;
+#                                              whether it is faster is what Benchmark.command measures
 #   Extra arguments go to cosmos_stream.server. Stop with Ctrl-C. Run one GPU app at a time.
 # Needs macOS 26.2 or later for the M5 GPU's neural accelerators to be used by MLX.
 setopt null_glob
@@ -52,6 +54,6 @@ echo "Camera: the first time, macOS asks whether your browser may use the camera
 echo "Loading the model takes about 20 s; the page opens when it is ready. Ctrl-C stops."
 ( for i in {1..180}; do sleep 1; curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && { open "http://127.0.0.1:$PORT/"; break; }; done ) &
 .venv/bin/python -m cosmos_stream.server --engine "$ENGINE" --model "$EDGE" --taehv "$TAE" --port "$PORT" \
-  --width ${SIZE%x*} --height ${SIZE#*x} --steps $STEPS --lora "${LORA:+$ROOT/$LORA}" ${CACHE:+--cache $CACHE} ${DTYPE:+--dtype $DTYPE} "$@"
+  --width ${SIZE%x*} --height ${SIZE#*x} --steps $STEPS --lora "${LORA:+$ROOT/$LORA}" ${CACHE:+--cache=$CACHE} ${DTYPE:+--dtype=$DTYPE} ${QUANT:+--quant=$QUANT} "$@"
 rc=$?; [[ $rc -ne 0 ]] && echo "The server stopped with code $rc (the error is printed above)."
 echo; read -k1 "?Stopped. Press any key to close."

@@ -1,0 +1,37 @@
+{
+ "what": "docs/studio.html in headless Chromium against the mock engine (link_test.js in the session scratchpad; the steps are listed here)",
+ "served_page_connects_by_itself": true,
+ "link_shows_prompt_and_waits": true,
+ "fragment_removed_from_address_bar": true,
+ "connects_on_one_click": true,
+ "stream_fps": 29.9,
+ "fps_at_4_frame_groups_per_pass": 29.7,
+ "second_link_while_streaming": {
+  "prompt": true,
+  "address_field_unchanged": true,
+  "still_streaming": true
+ },
+ "server_killed": {
+  "chip": "reconnecting\u2026 (2)",
+  "output_pane": "waiting \u00b7 last frame 2 s ago \u00b7 not connected"
+ },
+ "server_restarted": {
+  "resumed_without_a_click_fps": 29.1,
+  "same_server": true
+ },
+ "reload_reconnects": true,
+ "second_tab_takes_over": {
+  "first_tab": "Another tab took over this server."
+ },
+ "disconnect_forgets_the_server": true,
+ "page_from_an_origin_not_allowed": "The server ... is there, but it does not take requests from this page. Start it with --origins <origin>",
+ "link_without_token": "That link is not whole: it has no token. Copy it again from the notebook.",
+ "page_errors": [],
+ "origin_checks_http_status": {
+  "http://evil.example": 403,
+  "https://grassyhilltop.github.io": 101,
+  "same host on loopback": 101,
+  "dns rebinding (Host and Origin both a foreign name)": 403
+ },
+ "client_dies_while_waiting_for_the_slot": "the next client gets hello at once (before the fix: busy for ever)"
+}

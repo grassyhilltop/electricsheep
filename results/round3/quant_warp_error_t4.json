@@ -1,0 +1,51 @@
+{
+ "input": "bench/clips/webcam_person.mp4",
+ "frames": 121,
+ "size": [
+  640,
+  352
+ ],
+ "valid_fraction": 0.991,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 1.095,
+   "flicker": 1.0
+  },
+  "q16": {
+   "warp_error": 2.629,
+   "flicker": 1.135
+  },
+  "q3": {
+   "warp_error": 2.479,
+   "flicker": 1.059
+  },
+  "q4": {
+   "warp_error": 2.554,
+   "flicker": 1.098
+  },
+  "q5": {
+   "warp_error": 2.599,
+   "flicker": 1.124
+  },
+  "q6": {
+   "warp_error": 2.594,
+   "flicker": 1.119
+  },
+  "q8": {
+   "warp_error": 2.628,
+   "flicker": 1.135
+  },
+  "qmxfp4": {
+   "warp_error": 2.565,
+   "flicker": 1.102
+  },
+  "qmxfp8": {
+   "warp_error": 2.6,
+   "flicker": 1.122
+  },
+  "qnvfp4": {
+   "warp_error": 2.557,
+   "flicker": 1.101
+  }
+ }
+}

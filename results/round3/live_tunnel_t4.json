@@ -1,0 +1,39 @@
+{
+ "what": "the studio page in headless Chromium (fake camera, then the 3D scene) through a Cloudflare quick tunnel to a Colab T4, started by cloud/serve_up.sh as the notebook does. The test machine's own link is slow (0.5 to 1.3 s round trip), so on-screen fps here is the link's, not the model's.",
+ "tunnel_ready_after_s": "30 to 35",
+ "connect_s": 0.3,
+ "cosmos_student_640x352": {
+  "chip": "Tesla T4 (15 GB) \u00b7 Cosmos3-Edge student \u00b7 torch",
+  "camera": {
+   "fps_on_screen": 5.2,
+   "model_fps": 43.7,
+   "camera_to_screen_s": 1.9,
+   "link_ms": 1264
+  },
+  "world": {
+   "fps_on_screen": 10.3,
+   "model_fps": 46.1,
+   "camera_to_screen_s": 1.38,
+   "link_ms": 695
+  }
+ },
+ "sd_turbo_512": {
+  "camera": {
+   "fps_on_screen": 3.6,
+   "model_fps": 6.5,
+   "camera_to_screen_s": 1.59,
+   "link_ms": 508
+  },
+  "world_with_exact_depth": {
+   "fps_on_screen": 3.7,
+   "model_fps": 6.5,
+   "camera_to_screen_s": 1.03,
+   "link_ms": 791
+  }
+ },
+ "window_that_grows_with_round_trip": {
+  "result": "ran away on this link: 3.1 to 3.5 fps, 8.5 to 17 s behind, link 7.5 to 10 s",
+  "kept": "fixed window of 2 x frames-per-pass + 2"
+ },
+ "errors": []
+}

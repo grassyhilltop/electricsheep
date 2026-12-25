@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Electric Sheep Studio: live Cosmos 3</title>
+<title>Electric Sheep Studio</title>
 <link rel="stylesheet" href="site.css">
 </head>
 <body class="studio">
 <header class="bar">
   <a class="brand" href="index.html">Electric Sheep</a>
-  <span class="sub">live Cosmos 3 studio</span>
+  <span class="sub">live restyling studio</span>
   <span id="chip" class="chip off">not connected</span>
 </header>
 
@@ -17,7 +17,7 @@
   <section class="stage">
     <div class="panes">
       <figure><canvas id="cin" width="448" height="256"></canvas><figcaption>Camera <span id="inStat"></span></figcaption></figure>
-      <figure><canvas id="cout" width="448" height="256"></canvas><figcaption>Cosmos 3 <span id="outStat"></span></figcaption></figure>
+      <figure><canvas id="cout" width="448" height="256"></canvas><figcaption><span id="outName">Model</span> <span id="outStat"></span></figcaption></figure>
     </div>
     <div class="stats" id="stats" aria-live="polite">Connect to a server, then start a source.</div>
     <div id="error" class="error" hidden></div>
@@ -32,10 +32,23 @@
   <aside class="controls">
     <fieldset>
       <legend>1. Server</legend>
+      <div id="linkAsk" class="notice" hidden>
+        <p id="linkAskText"></p>
+        <div class="row"><button id="btnLinkYes" class="primary">Connect</button><button id="btnLinkNo">No</button></div>
+      </div>
+      <details id="colabHelp">
+        <summary>Use a Colab GPU</summary>
+        <ol class="steps">
+          <li><a class="btnlink" href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb" target="_blank" rel="noopener">Open the notebook in Colab</a>
+            Choose a GPU runtime (a T4 is enough), then Runtime &gt; Run all.</li>
+          <li>About 3 minutes later the last cell prints a link, then READY. Click the link: this page opens and asks to connect. Keep the notebook tab open.</li>
+        </ol>
+        <p class="hint">Camera frames go to that GPU and come back restyled. The notebook lets go of the GPU after 20 minutes without frames, and after 3 hours whatever happens.</p>
+      </details>
       <label>Address <input id="server" type="url" placeholder="https://….trycloudflare.com or http://127.0.0.1:8790" autocomplete="off"></label>
       <label>Token <input id="token" type="password" placeholder="only for a remote server" autocomplete="off"></label>
       <div class="row"><button id="btnConnect" class="primary">Connect</button><button id="btnDisconnect" disabled>Disconnect</button></div>
-      <p class="hint" id="serverHint">On your Mac, the launcher opens this page already connected. For a Colab GPU, open the link the notebook prints.</p>
+      <p class="hint" id="serverHint">On your Mac, the launcher opens this page already connected.</p>
     </fieldset>
 
     <fieldset>
@@ -86,67 +99,177 @@
 const $ = id => document.getElementById(id);
 const S = { ws: null, connected: false, running: false, stream: null, timer: null, queue: [], playTimer: null,
   lastBurst: 0, burstGap: 400, burstN: 4, shown: [], lat: [], msLatent: 0, captureFps: 12, info: null, rec: null, chunks: [],
-  inflight: [], per: 4, skipped: 0 };
+  inflight: [], per: 4, need: 4, skipped: 0, gen: 0, retries: 0, retryTimer: null, wantOpen: false, noRetry: false, pending: null, target: null,
+  lastAck: 0, lastShown: 0, lastPing: 0, link: null, hiddenSince: 0, decode: Promise.resolve(), engineErr: false };
 const SLIDERS = [['strength', 'oStrength'], ['steps', 'oSteps'], ['chunk', 'oChunk'], ['key_steps', 'oKeySteps'],
   ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback'], ['control_scale', 'oControl']];
 SLIDERS.forEach(([i, o]) => { const f = () => { $(o).textContent = $(i).value; }; $(i).addEventListener('input', f); f(); });
 
 function say(msg) { $('stats').textContent = msg; }
 function fail(msg) { const e = $('error'); e.textContent = msg; e.hidden = !msg; }
-function chip(text, on) { const c = $('chip'); c.textContent = text; c.className = 'chip ' + (on ? 'on' : 'off'); }
+function chip(text, on) { const c = $('chip'); c.textContent = text; c.className = 'chip ' + (on === 'wait' ? 'wait' : on ? 'on' : 'off'); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const LOOPBACK = h => h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+/* This tab's server and token: kept for the tab only, so a reload reconnects; gone on Disconnect or when the tab closes. */
+const store = { get() { try { return JSON.parse(sessionStorage.getItem('esheep') || '{}') || {}; } catch (e) { return {}; } },
+  set(v) { try { if (v) sessionStorage.setItem('esheep', JSON.stringify(v)); else sessionStorage.removeItem('esheep'); } catch (e) {} } };
 
-/* The server address and token may arrive after the "#": browsers never send that part to a web server.
-   They are read once, kept for this tab only, and removed from the address bar. */
-(function fromFragment() {
-  const h = new URLSearchParams(location.hash.slice(1));
-  const saved = JSON.parse(sessionStorage.getItem('esheep') || '{}');
-  const sameOrigin = location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname);
-  $('server').value = h.get('server') || saved.server || (sameOrigin ? location.origin : '');
-  $('token').value = h.get('token') || saved.token || '';
-  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-  if (sameOrigin && !h.get('server')) setTimeout(connect, 50);     // the local launcher: connect right away
-})();
-
-function wsUrl(server) {
+/* ---- the link to a server ----
+   A link from the notebook carries the server's address and token after the "#": browsers never send that part to a
+   web server. The page takes them out of the address bar, shows where the link points and waits for one click:
+   camera frames should only go to a server the person started. */
+function baseUrl(server) {
   const u = new URL(server.trim());
-  if (u.username || u.password) throw new Error('Leave names and passwords out of the address.');
-  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.pathname = u.pathname.replace(/\/+$/, '') + '/ws'; u.hash = ''; u.search = '';
-  return u.toString();
+  if (u.username || u.password) throw new Error('leave names and passwords out of the address');
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('it has to start with https://');
+  if (u.protocol === 'http:' && !LOOPBACK(u.hostname) && location.protocol === 'https:') throw new Error('use the https:// address; this page cannot reach an http:// server on another machine');
+  u.hash = ''; u.search = '';
+  return u;
+}
+const baseOf = u => u.origin + u.pathname.replace(/\/+$/, '');        // no slash at the end: paths are added to it
+const SERVED = location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname);   // the server itself serves this page
+
+function readLink() {
+  if (location.hash.length < 2) return false;
+  const h = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search);            // out of the address bar first
+  const server = h.get('server') || (SERVED && h.get('token') ? location.origin : ''), token = h.get('token') || '';
+  if (!server) return false;
+  let u;
+  try { u = baseUrl(server); } catch (e) { fail('That link is not whole: ' + e.message + '. Copy it again from the notebook.'); return true; }
+  if (!LOOPBACK(u.hostname) && !token) { fail('That link is not whole: it has no token. Copy it again from the notebook.'); return true; }
+  S.pending = { server: baseOf(u), token };       // kept aside: the fields, a running stream and retries are untouched until Connect
+  $('linkAskText').textContent = `A link gave this page a server to use: ${u.host}. Connect only if you started that server yourself: ` +
+    'the pictures from your camera or screen source go to it.' + (S.connected || S.wantOpen ? ' This replaces the current connection.' : '');
+  $('linkAsk').hidden = false; fail('');
+  if (!S.connected) chip('connect?', 'wait');
+  return true;
 }
 
-function connect() {
-  fail('');
-  let url;
-  try { url = wsUrl($('server').value); } catch (e) { fail('That address does not look right: ' + e.message); return; }
-  if (S.ws) S.ws.close();
-  chip('connecting…', false);
-  const ws = new WebSocket(url); ws.binaryType = 'arraybuffer'; S.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: $('token').value.trim() }));
-  ws.onmessage = ev => (typeof ev.data === 'string' ? onText(JSON.parse(ev.data)) : onFrame(ev.data));
-  ws.onerror = () => { if (!S.connected) fail('Could not reach the server. A new Colab address can take a few minutes to start answering.'); };
-  ws.onclose = () => { const was = S.connected; S.connected = false; chip('not connected', false); stopSource();
-    ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = true);
-    if (was) say('Disconnected.'); };
+async function health(base, ms = 8000) {
+  const r = await fetch(base + '/health', { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  if (!j || j.name !== 'electric-sheep') throw new Error('not an Electric Sheep server');
+  return j;
+}
+/* Reachable but not readable from this page: the server answers, yet does not allow this page's origin. */
+async function reachable(base) { try { await fetch(base + '/health', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(8000) }); return true; } catch (e) { return false; } }
+
+function notConnected(msg) {
+  S.wantOpen = false; S.connected = false; clearTimeout(S.retryTimer);
+  while (S.queue.length) S.queue.shift().bmp.close();          // nothing more to play
+  chip('not connected', false); if (msg) fail(msg);
+  ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = true);
+}
+
+async function connect(opts = {}) {
+  const gen = ++S.gen;                              // a newer connect() or a Disconnect cancels this one
+  fail(''); clearTimeout(S.retryTimer);
+  if (!opts.retry) { S.retries = 0; S.noRetry = false; $('linkAsk').hidden = true; S.pending = null; }
+  /* A retry goes back to the server this tab was connected to, never to whatever the fields or a link now say. */
+  const want = opts.retry && S.target ? S.target : { server: $('server').value, token: $('token').value.trim() };
+  let u;
+  try { u = baseUrl(want.server); } catch (e) { notConnected('That address does not look right: ' + e.message + '.'); return; }
+  const base = baseOf(u), token = want.token, remote = !LOOPBACK(u.hostname);
+  S.target = { server: base, token };
+  if (S.ws) { const old = S.ws; S.ws = null; try { old.close(); } catch (e) {} }
+  S.connected = false; S.wantOpen = true; $('btnDisconnect').disabled = false;
+  chip(opts.retry ? `reconnecting… (${S.retries})` : 'connecting…', 'wait');
+
+  /* 1. Is the server there? A new tunnel address can take minutes to start answering: keep asking, connect by itself. */
+  const t0 = Date.now(); let h = null, tries = 0;
+  while (S.gen === gen && !h) {
+    try { h = await health(base); } catch (e) {
+      if (S.gen !== gen) return;
+      if (++tries === 1) { await sleep(200); continue; }
+      const waited = Math.round((Date.now() - t0) / 1000);
+      const there = await reachable(base);
+      if (S.gen !== gen) return;
+      /* Something answers but this page may not read it. On this computer that is the server refusing the page's
+         origin. Behind a tunnel it can also be the gateway's own error page while the server starts: keep waiting. */
+      if (there && !remote) { notConnected(`The server at ${u.host} is there, but it does not take requests from this page. Start it with --origins ${location.origin}`); stopSource(); return; }
+      if (!remote) {
+        if (opts.retry && retryLater()) return;      // a local server that is restarting: keep trying for a while
+        notConnected(`No answer from ${u.host}. Is the server running? On a Mac, start it with Electric-Sheep.command.`); stopSource(); return;
+      }
+      if (waited > 600) { notConnected(`No answer from ${u.host} after 10 minutes. Check that the notebook is still running and open its link again.`); return; }
+      chip(`waiting for the server… ${waited} s`, 'wait');
+      say(`Waiting for ${u.host} to answer (${waited} s). A new Colab address can take a few minutes; this connects by itself once it does.` +
+        (there ? ` (Something answers there, but not to this page. If the server is your own, start it with --origins ${location.origin}.)` : ''));
+      await sleep(10000);
+    }
+  }
+  if (S.gen !== gen) return;
+  if (h.token_required && !token) { notConnected('This server needs its token. Open the link the notebook printed, or paste the token.'); return; }
+
+  /* 2. The stream itself: one WebSocket, the token in its first message (never in an address). */
+  let ws;
+  try { ws = new WebSocket(base.replace(/^http/, 'ws') + '/ws'); }
+  catch (e) { notConnected('The browser refused to open the connection: ' + e.message); return; }
+  ws.binaryType = 'arraybuffer'; S.ws = ws;
+  ws.onopen = () => { if (S.ws === ws) ws.send(JSON.stringify({ type: 'hello', token })); };
+  ws.onmessage = ev => { if (S.ws !== ws) return; if (typeof ev.data === 'string') onText(JSON.parse(ev.data)); else onFrame(ev.data); };
+  ws.onclose = () => { if (S.ws === ws) { S.ws = null; onClosed(); } };
+}
+
+/* The socket closed. If nobody asked for that (a network drop, a sleeping laptop, a tunnel hiccup), keep the camera
+   open and try again; the server lets the newest connection take over. */
+const RETRY_S = [1, 2, 4, 8, 15, 15, 15, 15, 15, 15, 15];      // about two minutes in all
+function retryLater() {
+  if (!S.wantOpen || S.noRetry || S.retries >= RETRY_S.length) return false;
+  const d = RETRY_S[S.retries++];
+  chip(`reconnecting… (${S.retries})`, 'wait'); say(`The connection dropped. Trying again in ${d} s.`);
+  clearTimeout(S.retryTimer); S.retryTimer = setTimeout(() => connect({ retry: true }), d * 1000);
+  return true;
+}
+function onClosed() {
+  const was = S.connected; S.connected = false; S.link = null;
+  ['btnStart', 'btnApply', 'btnKey'].forEach(b => $(b).disabled = true);
+  if (retryLater()) return;
+  stopSource(); notConnected(''); if (was) say('Disconnected.');
+}
+
+function disconnect() {
+  S.gen++; store.set(null); S.target = null;
+  const ws = S.ws; S.ws = null; if (ws) { try { ws.close(); } catch (e) {} }
+  const colab = S.info && S.info.idle_minutes;
+  stopSource(); notConnected(''); $('linkAsk').hidden = true; S.pending = null;
+  say('Disconnected.' + (colab ? ` The Colab GPU keeps running until its notebook lets go of it (${colab} minutes without frames) or you stop the runtime there.` : ''));
 }
 
 function onText(m) {
   if (m.type === 'hello') {
-    S.connected = true; S.info = m.info;
-    try { sessionStorage.setItem('esheep', JSON.stringify({ server: $('server').value.trim(), token: $('token').value.trim() })); } catch (e) {}
-    chip(`${m.info.model} · ${m.info.engine} · ${m.info.device}`, true);
+    const resumed = S.running;
+    S.connected = true; S.info = m.info; S.retries = 0; S.noRetry = false; S.need = m.info.need || 4; S.lastAck = Date.now();
+    store.set(S.target);
+    chip([m.info.gpu || m.info.device, m.info.model + (m.info.student ? ' student' : ''), m.info.engine].filter(Boolean).join(' · '), true);
+    const sd = m.info.engine === 'sd', nano = m.info.engine.startsWith('nano');
+    $('outName').textContent = sd ? 'SD-Turbo' : nano ? 'Cosmos 3 Nano' : 'Cosmos 3';
     const st = $('style'); st.innerHTML = '';
-    m.info.styles.forEach(s => { const o = document.createElement('option'); o.value = o.textContent = s; st.appendChild(o); });
-    const sd = m.info.engine === 'sd';
-    const nano = m.info.engine.startsWith('nano');
+    m.info.styles.forEach(z => { const o = document.createElement('option'); o.value = o.textContent = z; st.appendChild(o); });
     $('sdOnly').hidden = !sd; $('cosmosOnly').hidden = sd || nano; $('chunk').parentElement.hidden = sd || nano;
     $('strength').parentElement.hidden = nano;       // Nano generates from noise: there is no camera-pixel start
     $('steps').max = sd || nano ? 4 : 12;
     if (m.info.sizes) { $('size').innerHTML = ''; m.info.sizes.forEach(z => { const o = document.createElement('option'); o.value = z; o.textContent = z.replace('x', ' × '); $('size').appendChild(o); }); }
     showConfig(m.info.config);
     ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = false);
-    say('Connected. Choose a source and press Start.');
-  } else if (m.type === 'config') { showConfig(m.config);
-  } else if (m.type === 'error') { fail(m.message); }
+    if (resumed) {                                   // the source kept running through a reconnect: pick the stream up again
+      S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs })); S.ws.send(JSON.stringify({ type: 'reset' }));
+      S.inflight.length = 0; S.queue.length = 0; say('Reconnected.');
+    } else {
+      say('Connected. Choose a source and press Start.' + (m.info.idle_minutes ? ` The GPU is released after ${m.info.idle_minutes} minutes without frames.` : ''));
+    }
+  } else if (m.type === 'config') { showConfig(m.config); if (m.need) S.need = m.need;
+  } else if (m.type === 'ack') {                     // frames were used without a picture coming back
+    while (S.inflight.length && S.inflight[0] <= m.t) S.inflight.shift();
+    if (m.need) S.need = m.need; S.lastAck = Date.now();
+  } else if (m.type === 'pong') { if (typeof m.t === 'number') S.link = Date.now() - m.t;
+  } else if (m.type === 'error') {
+    fail(m.message);
+    if (['token', 'time', 'replaced', 'busy'].includes(m.code)) S.noRetry = true; else S.engineErr = true;
+    if (m.code === 'token') store.set(null);
+  }
 }
 
 function showConfig(c) {
@@ -170,7 +293,8 @@ function applyConfig() {
 }
 
 /* ---- output: frames arrive in bursts (4 per frame group); play them out evenly over the gap between bursts ---- */
-async function onFrame(buf) {
+function onFrame(buf) { S.decode = S.decode.then(() => handleFrame(buf)).catch(() => {}); }    // one at a time: frames stay in order
+async function handleFrame(buf) {
   const dv = new DataView(buf), n = dv.getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
   const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 4 + n)], { type: 'image/jpeg' }));
@@ -178,6 +302,8 @@ async function onFrame(buf) {
     const now = performance.now();
     /* Flow control: everything captured up to head.t has been used or dropped by the server. */
     while (S.inflight.length && S.inflight[0] <= head.t) S.inflight.shift();
+    S.lastAck = Date.now(); if (head.need) S.need = head.need;
+    if (S.engineErr) { fail(''); S.engineErr = false; }
     if (S.lastBurst && head.latent > 2) S.burstGap = 0.6 * S.burstGap + 0.4 * Math.min(now - S.lastBurst, 3000);
     S.lastBurst = now; S.burstN = head.n; S.ms = head.ms; S.dropped = head.dropped;
     if (head.latent > 1) {          // not the keyframe: send the camera a little faster than the engine can take it
@@ -194,7 +320,7 @@ function play() {
   const item = S.queue.shift();
   if (!item) { S.playTimer = null; return; }
   const c = $('cout'); c.getContext('2d').drawImage(item.bmp, 0, 0, c.width, c.height); item.bmp.close();
-  const now = performance.now();
+  const now = performance.now(); S.lastShown = now;
   S.shown.push(now); while (S.shown.length > 40) S.shown.shift();
   S.lat.push(Date.now() - item.t); while (S.lat.length > 40) S.lat.shift();
   const fps = S.shown.length > 1 ? 1000 * (S.shown.length - 1) / (now - S.shown[0]) : 0;
@@ -202,7 +328,7 @@ function play() {
   $('outStat').textContent = `${fps.toFixed(1)} fps`;
   const ms = S.ms || {};
   const can = S.msLatent ? S.per / (S.msLatent / 1000) : 0;
-  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s` + (fps < 0.7 * can ? (S.captureFps >= 29.5 && S.inflight.length < 6 ? ' · the camera rate is the limit' : ' · the connection is the limit') : ''));
+  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s${S.link != null ? ` · link ${S.link} ms` : ''}` + (fps < 0.7 * can ? (S.captureFps >= 29.5 && S.inflight.length < 6 ? ' · the camera rate is the limit' : ' · the connection is the limit') : ''));
   const gap = S.burstGap / Math.max(1, S.burstN);
   S.playTimer = setTimeout(play, Math.max(8, S.queue.length > S.burstN ? gap * 0.7 : gap));
 }
@@ -244,13 +370,22 @@ async function startSource() {
   S.running = true; $('btnStop').disabled = false; $('btnSnap').disabled = false; $('btnRec').disabled = false;
   S.useWorld = src === 'world';
   S.sbs = S.useWorld && S.info && (S.info.engine === 'sd' || S.info.engine.startsWith('nano'));
-  S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs }));
-  S.ws.send(JSON.stringify({ type: 'reset' })); S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0;
+  if (S.connected && S.ws && S.ws.readyState === 1) {       // otherwise the hello of the coming connection does this
+    S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs })); S.ws.send(JSON.stringify({ type: 'reset' }));
+  }
+  S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0;
+  S.lastAck = Date.now(); S.lastShown = 0; S.hiddenSince = 0; $('outStat').textContent = 'waiting for the first frame…';
   capture();
 }
 
 function capture() {
   if (!S.running) return;
+  /* A tab nobody is looking at sends nothing, so a forgotten tab cannot hold a GPU. (Recording keeps it going.) */
+  if (document.hidden && !S.rec) { S.hiddenSince = S.hiddenSince || Date.now(); S.timer = setTimeout(capture, 500); return; }
+  if (S.hiddenSince) {
+    if (Date.now() - S.hiddenSince > 5000 && S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.inflight.length = 0; S.queue.length = 0; S.lastAck = Date.now(); }
+    S.hiddenSince = 0;
+  }
   const v = $('video'), c = $('cin'), g = c.getContext('2d');
   if ((S.useWorld || v.videoWidth) && S.connected) {
     let sendFrom = c;
@@ -271,13 +406,20 @@ function capture() {
       g.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); g.restore();
     }
     const t = Date.now();
-    /* Send only while the link keeps up: at most two passes' worth of frames unanswered, and little waiting in the socket. */
-    if (S.inflight.length < Math.max(4, 2 * S.per + 2) && S.ws.bufferedAmount < 200_000) {
+    /* Send only while the link keeps up: at most two passes' worth of frames unanswered (the server says how many
+       frames a pass takes), and little waiting in the socket. If nothing has come back for a long while, forget the
+       unanswered frames so that sending starts again instead of waiting for ever. */
+    if (S.inflight.length && Date.now() - S.lastAck > Math.max(5000, 10 * (S.msLatent || 500))) { S.inflight.length = 0; S.lastAck = Date.now(); }
+    /* The window is a fixed number of frames on purpose: a slower link then sends less by itself. A window that
+       grew with the measured round trip was tried through a slow tunnel and ran away (the extra frames congested
+       the link, the round trip grew, the window grew: 8 to 17 s behind instead of 1.4 s). */
+    if (S.inflight.length < Math.max(4, 2 * S.need + 2) && S.ws && S.ws.bufferedAmount < 200_000) {
       S.inflight.push(t);
       sendFrom.toBlob(async b => {
         if (!b || !S.connected) return;
         const body = new Uint8Array(8 + b.size); new DataView(body.buffer).setFloat64(0, t, true);
-        body.set(new Uint8Array(await b.arrayBuffer()), 8); S.ws.send(body);
+        body.set(new Uint8Array(await b.arrayBuffer()), 8);
+        if (S.connected && S.ws && S.ws.readyState === 1) S.ws.send(body);
       }, 'image/jpeg', 0.78);
     } else { S.skipped++; }
     $('inStat').textContent = `${S.captureFps.toFixed(0)} fps`;
@@ -304,12 +446,25 @@ function record() {
   S.rec.start(); $('btnRec').textContent = 'Stop recording';
 }
 
-$('btnConnect').onclick = connect;
-$('btnDisconnect').onclick = () => S.ws && S.ws.close();
+$('btnConnect').onclick = () => connect();
+$('btnDisconnect').onclick = disconnect;
+$('btnLinkYes').onclick = () => { if (!S.pending) return; $('server').value = S.pending.server; $('token').value = S.pending.token; connect(); };
+$('btnLinkNo').onclick = () => { $('linkAsk').hidden = true; S.pending = null; if (!S.connected && !S.wantOpen) chip('not connected', false); };
+window.addEventListener('hashchange', readLink);        // a link opened in a tab that already shows this page
+
+/* Twice a second: measure the link, and say so when the picture has stopped arriving (a stalled stream otherwise
+   looks like a still scene). */
+setInterval(() => {
+  if (S.connected && S.ws && S.ws.readyState === 1 && Date.now() - S.lastPing > 5000) { S.lastPing = Date.now(); S.ws.send(JSON.stringify({ type: 'ping', t: Date.now() })); }
+  const age = S.lastShown ? (performance.now() - S.lastShown) / 1000 : 0;
+  const stale = S.running && !document.hidden && S.lastShown && age > 1.5;
+  $('cout').classList.toggle('stale', !!stale);
+  if (stale) $('outStat').textContent = `waiting · last frame ${age.toFixed(0)} s ago` + (S.connected ? '' : ' · not connected');
+}, 500);
 $('btnStart').onclick = startSource;
 $('btnStop').onclick = stopSource;
 $('btnApply').onclick = applyConfig;
-$('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; } };
+$('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; S.lastAck = Date.now(); } };
 $('btnSnap').onclick = snapshot; $('btnRec').onclick = record;
 $('source').onchange = () => { $('camRow').hidden = $('source').value !== 'camera'; if ($('source').value === 'file') $('file').click(); };
 $('camRow').hidden = $('source').value !== 'camera';
@@ -317,6 +472,17 @@ $('file').onchange = () => { if (S.connected) startSource(); };
 ['style', 'size', 'bank'].forEach(id => $(id).addEventListener('change', applyConfig));
 ['strength', 'steps', 'chunk', 'control_scale'].forEach(id => $(id).addEventListener('change', applyConfig));
 listCameras();
+
+/* On load: a link from the notebook asks first; otherwise this tab's earlier server (a reload) or the server that
+   serves this page (the Mac launcher) is connected right away. */
+(function boot() {
+  if (readLink()) return;
+  const saved = store.get();
+  $('server').value = saved.server || (SERVED ? location.origin : '');
+  $('token').value = saved.token || '';
+  if (!SERVED && !saved.server) $('colabHelp').open = true;
+  if (saved.server || SERVED) setTimeout(() => connect(), 50);
+})();
 </script>
 </body>
 </html>

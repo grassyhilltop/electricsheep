@@ -1,7 +1,25 @@
 # Hand-off: where Electric Sheep stands
 
-Written 25 Dec 2026, 1:45 am US Eastern, at the end of round two. Read this first; `docs/index.html` is the public
+Updated 25 Dec 2026, about 2:40 am US Eastern, after round three. Read this first; `docs/index.html` is the public
 write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
+
+## Round three in short (the owner's three questions)
+
+1. **Why keep Cosmos if the image route looks as good?** Frames per pass (45 to 49 fps against 6.5 on a T4), licence
+   (OpenMDW 1.1 against Stability's revenue-capped licence), and modes an image model lacks (structure-in video-out with
+   memory in Nano-Sim-Transfer; camera-pose conditioning). "Steadier" is not shown here. Table on the site.
+2. **Quantization / a QAT equivalent?** Measured on the real weights: 8-bit and 6-bit weights are free in quality
+   (57 and 45 dB against 16-bit), 4-bit costs a little (34 dB), 3-bit breaks faces; no build-up through the KV cache.
+   Speed only moves where integer or FP8 kernels run (not MLX's default GPU path). Not worth training for now; the MLX
+   engine has `quant=` and `mac/Benchmark.command` times 16/8/4-bit on the Mac. Its real use is memory for Nano.
+3. **Stream frames from the web page to Colab like Mantis Eyes.** The transport was already there; what was missing is
+   now in: a notebook button in the studio, a prompt when the link arrives, a wait loop for a new tunnel address,
+   auto-reconnect and takeover, flow control from the server's "need" with acks and a stall watchdog, a hidden-tab
+   pause, an Origin allow-list, READY in the notebook. Tested in a browser against a mock engine and live through a
+   tunnel to a T4 with both engines (`results/round3/`). Five reviewers' findings were fixed.
+
+Learned the hard way: a send window that grows with the measured round trip runs away on a bandwidth-limited link
+(8 to 17 s behind). The window is a fixed 2 × frames-per-pass + 2.
 
 ## What was asked
 
@@ -88,6 +106,6 @@ the control stream needs the real VAE encoder; if both are wrong, compare one la
 
 * Colab: every VM has a hard cap and an idle release (`cloud/vm_guard.sh`); jobs run detached; stop only your own VM
   by name; never print a token; report compute units each turn (about US$0.10 a unit); no large files to Drive.
-  Balance after round two: 276.47 units (round two used 5.26, round one 4.01).
+  Balance after round two: 276.47 units (round two used 5.26, round one 4.01); round three COLAB_R3.
 * Downloads on the Mac go to `~/devlocal/models/<org>/<repo>`; ask before anything over 30 GB or gated.
 * Develop on `claude/zen-clarke-ft82zf`; `main` serves GitHub Pages and may be fast-forwarded.

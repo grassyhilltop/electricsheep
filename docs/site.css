@@ -80,3 +80,12 @@ button:hover:not(:disabled) { border-color: #48505c; }
 button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+/* studio: the link to a server */
+.chip.wait { color: var(--warn); border-color: var(--warn); }
+.notice { background: rgba(123,216,143,.10); border: 1px solid var(--accent); padding: 8px 12px; border-radius: 8px; margin: 0 0 10px; font-size: .9rem; }
+.notice p { margin: 0; }
+ol.steps { margin: 8px 0 0; padding-left: 1.2rem; font-size: .88rem; }
+ol.steps li { margin: 0 0 6px; }
+a.btnlink { display: inline-block; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); text-decoration: none; font-weight: 650; margin: 0 4px 4px 0; }
+canvas.stale { opacity: .55; transition: opacity .3s; }

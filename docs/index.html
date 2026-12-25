@@ -105,6 +105,45 @@
   M5 Max MLX throughput of about 47 TFLOP/s, with a 1 to 3x allowance for small-batch inefficiency, plus the autoencoder. SD-Turbo's figure starts
   from Diffusion Studio's own 47 and 59 ms. <code>mac/Benchmark.command</code> replaces the estimates with numbers.</p>
 
+  <h2>If the image route looks this good, why keep Cosmos?</h2>
+  <p>For restyling a webcam today, SD-Turbo with depth and a memory is the better picture. Cosmos stays for four reasons, and several often-quoted ones do not apply here.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Reason</th><th>Holds for this project?</th></tr>
+    <tr><td><b>Frames per pass.</b> One Cosmos latent is 4 video frames, so one pass of the student gives 4 frames. SD-Turbo needs a UNet and a ControlNet pass, a depth estimate and a decode for every frame.</td>
+      <td><b>Yes.</b> 45 to 49 fps against 6.5 fps on the same T4. It is our own distillation that buys this: stock Edge does 6.7 frames a second on an H100.</td></tr>
+    <tr><td><b>Licence.</b> Cosmos 3 weights are under OpenMDW 1.1 (use and redistribution without a revenue limit). SD-Turbo is under Stability's community licence: free below US$1M annual revenue, revocable; the SD 2.1 depth ControlNet's licence is unclear.</td>
+      <td><b>Yes, if this is ever shipped</b> or sold. Not for private use.</td></tr>
+    <tr><td><b>Structure in, picture out, with seconds of memory.</b> Nano-Sim-Transfer takes depth, edges or segmentation plus a caption and generates the video, attending to its own history. That is the 3D-scene idea done by a video model.</td>
+      <td><b>Possibly.</b> It is 16 B parameters; NVIDIA reports 44 to 53 GB peak in its own pipeline and 8.3 frames a second on an RTX Pro 6000. Our engine keeps one tower in memory (14 GB at 16 bits, about 7 at 8 bits) but has not run with real weights.</td></tr>
+    <tr><td><b>Things only a video model can do:</b> predict frames ahead of the input to hide latency, keep an object through an occlusion, follow a camera-pose signal (Edge accepts 9-D camera motion).</td>
+      <td><b>Not yet used.</b> Worth a prototype for the 3D scene, where the engine knows the camera's next pose. It needs a second distillation.</td></tr>
+    <tr><td><b>Steadier video.</b> StreamDiffusionV2's own benchmark has warp error 117 and 103 for image-based streams (StreamDiffusion, StreamV2V) against 73 to 79 for video-model streams, and names fast motion as where image streams tear.</td>
+      <td><b>Not shown here.</b> With fixed noise, depth and the memory the two routes measure the same (2.4 to 2.7) on a seated webcam clip. Fast pans and occlusions were not tested and are where a difference would appear.</td></tr>
+    <tr><td>Physical plausibility, multi-view, sim-to-real</td><td>No: those are robotics and driving uses of the 16 B models on datacentre GPUs.</td></tr>
+  </table></div>
+  <p class="muted">Where the image route is plainly better: style range (any prompt, plus the whole ecosystem of LoRAs and ControlNets), maturity on Apple Silicon (Core ML), memory, and no training. Sources and the claim-by-claim re-check are in <a href="https://github.com/grassyhilltop/electricsheep/blob/main/docs/RESEARCH.md">RESEARCH.md</a>.</p>
+
+  <h2>Does quantization help?</h2>
+  <p>For quality it is free down to about 6 bits; for speed it helps only where the chip has integer or FP8 arithmetic, which the Mac's GPU path in MLX does not use by default.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Generation-tower weights (student, 640 × 352, same noise)</th><th class="num">PSNR against 16-bit</th><th class="num">Latent error</th><th class="num">Warp error</th><th class="num">Size</th></tr>
+    <tr><td>16-bit (reference)</td><td class="num"></td><td class="num"></td><td class="num">2.63</td><td class="num">2.6 GB</td></tr>
+    <tr><td>8-bit</td><td class="num">57.1 dB</td><td class="num">0.5%</td><td class="num">2.63</td><td class="num">1.4 GB</td></tr>
+    <tr><td>6-bit</td><td class="num">44.9 dB</td><td class="num">2.1%</td><td class="num">2.59</td><td class="num">1.1 GB</td></tr>
+    <tr><td>5-bit</td><td class="num">39.3 dB</td><td class="num">4.2%</td><td class="num">2.60</td><td class="num">0.9 GB</td></tr>
+    <tr><td>4-bit</td><td class="num">33.6 dB</td><td class="num">8.5%</td><td class="num">2.55</td><td class="num">0.7 GB</td></tr>
+    <tr><td>3-bit</td><td class="num">27.1 dB</td><td class="num">19%</td><td class="num">2.48</td><td class="num">0.6 GB</td></tr>
+  </table></div>
+  <figure><img src="media/quant_bits.jpg" alt="The same output frame with 16-bit, 8-bit, 4-bit and 3-bit weights: the first three look alike, the 3-bit face is smeared" loading="lazy">
+    <figcaption>The same frame with 16-, 8-, 4- and 3-bit weights. The values are the ones the Mac engine would hold (MLX's own scheme, one scale per 64 weights); the T4 computed with them in floating point.</figcaption></figure>
+  <ul>
+    <li><b>Quality.</b> The error does not build up through the KV cache (first and last frames differ from the reference by the same amount) and steadiness is unchanged. Plain post-training quantization is enough at 8 and 6 bits. At 4 bits a small loss appears; that is where a quantization-aware version of the distillation (training the adapter on top of the quantized weights) would earn its keep.</li>
+    <li><b>Speed on the Mac.</b> MLX unpacks quantized weights and multiplies in floating point, so it is faster only when reading the weights is the bottleneck. Published M5 Max measurements put 4-bit at parity with 16-bit from roughly 100 to 160 rows up; our passes have 112 to 390. An opt-in integer path for the M5's GPU accelerators measured 1.08 to 1.23× per multiply. Expect about nothing; <code>mac/Benchmark.command</code> now times 16-, 8- and 4-bit rows so the Mac answers this itself, and <code>QUANT=8</code> switches a launcher over.</li>
+    <li><b>Speed on NVIDIA.</b> Only weights and activations quantized together, on a native kernel, are faster: published gains over a 16-bit TensorRT engine are 1.1 to 1.5× for SD UNets and 1.4 to 1.9× for large image transformers in FP8. A T4 has INT8 only; an L4 has FP8 but our pass there is bound by overhead, not arithmetic. Weight-only schemes (bitsandbytes, GGUF) save memory and run no faster.</li>
+    <li><b>Where it is decisive: memory for Nano.</b> Its 7 B-parameter tower is 14 GB at 16 bits, about 7.4 at 8 and 3.9 at 4. <code>QUANT=8</code> on the Nano launcher does that.</li>
+    <li><b>SD-Turbo on the Mac.</b> Core ML quantization measured about 0% on an M-series GPU; the win there is Core ML over PyTorch, which Diffusion Studio already has.</li>
+  </ul>
+
   <h2>A 3D scene as the source</h2>
   <p>The studio has a third source next to camera and clip: a small three.js world of primitives with a moving camera
   (<a href="world.html">open it alone</a>). The engine keeps objects and geometry stable; the model only has to repaint.
@@ -255,12 +294,19 @@ open ~/devlocal/electricsheep/mac</code></pre>
   read carefully but not executed; a first-run error is possible. <code>ENGINE=torch</code> in front of the first launcher switches from MLX to PyTorch.</p>
 
   <h3>From a Colab GPU</h3>
-  <p>Open the <a href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb">notebook</a>,
-  choose a GPU runtime, run all cells, and click the link it prints. It opens the <a href="studio.html">studio</a> connected to
-  that GPU through a Cloudflare tunnel; the address and token ride after the <code>#</code>, which browsers do not send to servers.
-  The notebook releases the GPU after 20 idle minutes. It serves the Cosmos student if the adapter is in the repository.</p>
+  <p>In the <a href="studio.html">studio</a>, open "Use a Colab GPU" and press <b>Open the notebook in Colab</b> (or open the
+  <a href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb">notebook</a> directly).
+  Choose a GPU runtime and run all cells; set <code>ENGINE = "sd"</code> in the first cell for SD-Turbo. About 3 minutes later the last cell prints a link.
+  Click it: the studio opens, shows which server the link points to and asks before connecting; if the new address is not answering yet it waits and connects by itself.</p>
+  <ul>
+    <li>The address and token ride after the <code>#</code>, which browsers do not send to web servers; the page removes them from the address bar and keeps them for the tab only.</li>
+    <li>Frames travel over one WebSocket through a Cloudflare tunnel. If the connection drops, the page keeps the camera open and reconnects; a reload reconnects too; the newest tab takes over.</li>
+    <li>A hidden tab sends nothing, and the notebook releases the GPU after 20 minutes without frames (3 hours at most).</li>
+    <li>Checked live on a T4 on 25 Dec: tunnel ready after about 30 s, connect in 0.3 s, both engines streaming from a camera and from the 3D scene. The test machine's own link was slow
+      (0.5 to 1.3 s round trip), so it showed 5 to 10 frames a second on screen while the model ran at 44; on a normal connection the model's rate is the limit.</li>
+  </ul>
   <figure><img src="media/studio_live.jpg" alt="The studio page showing a camera pane and a Cosmos output pane with timing statistics" loading="lazy">
-    <figcaption>The studio connected to a Colab GPU through the tunnel in round one. The page reports the model's speed and what is limiting the stream:
+    <figcaption>The studio connected to a Colab GPU through the tunnel (round one). The page reports the model's speed, the link's round trip and what is limiting the stream:
     the connection, the camera's 30 fps, or the model.</figcaption></figure>
 
   <h2>How it was checked</h2>
@@ -273,6 +319,12 @@ open ~/devlocal/electricsheep/mac</code></pre>
     <li><b>End to end.</b> Headless Chromium with a fake camera, through the tunnel to the Colab GPU and back (round one). In round two the
       SD-Turbo engine was driven through the real server on the T4 by a headless client (<code>bench/ws_client.py</code>), with the webcam clip and with
       the 3D scene's colour and depth; the Cosmos student likewise (34 fps end to end at 640 × 352). The studio page itself was tested against a mock engine.</li>
+    <li><b>The link to a server.</b> A browser test against a mock engine covers the link prompt, the wait for a new address, 4 frame groups per pass,
+      a server killed and restarted under a running stream, reload, takeover by a second tab, disconnect, and a page from an origin that is not allowed.
+      Five reviewers then read the change; their eight confirmed or plausible findings were fixed (the worst: a link could redirect a running stream on the
+      next reconnect without a click, and a client that died while waiting left the server busy for good).</li>
+    <li><b>Quantized weights.</b> The MLX engine with quantized matrices equals PyTorch holding the same quantized-then-restored values to 2 × 10⁻⁷
+      (<code>tests/test_quant_parity.py</code>); the drift table above is from the real weights on a T4.</li>
     <li><b>The student adapter in MLX.</b> Merging the adapter and dropping layers gives the same result in MLX and PyTorch (3 × 10⁻⁷ on a small model).
       With the real weights this pair was not compared: two copies do not fit a T4.</li>
     <li><b>Nano-Sim-Transfer.</b> Prompt string equal to NVIDIA's reference example; PyTorch and MLX engines agree to 2 × 10⁻⁷ over a stream with
@@ -304,7 +356,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
       and <a href="https://github.com/ochyai/streamdiffusion-mac">streamdiffusion-mac</a>.</li>
     <li><a href="https://github.com/madebyollin/taehv">TAEHV</a> (taew2_2) for the tiny autoencoder; <a href="https://github.com/huggingface/diffusers">diffusers</a> for the reference implementation.</li>
   </ul>
-  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two 5.3 units (one T4, 4 h). About US$0.10 a unit.</p>
+  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two 5.3 units (one T4, 4 h); round three COLAB_R3. About US$0.10 a unit.</p>
 </main>
 </body>
 </html>

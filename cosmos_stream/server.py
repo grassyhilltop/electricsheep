@@ -155,12 +155,23 @@ class Session:
     def start(self, loop, out_q):
         self.loop, self.out_q, self.running = loop, out_q, True
         self.inbox.clear(); self.engine.reset()
-        self.thread = threading.Thread(target=self._work, daemon=True); self.thread.start()
+        self.halt = threading.Event()               # this worker's own stop flag: a late thread can never be revived
+        self.thread = threading.Thread(target=self._work, args=(self.halt,), daemon=True); self.thread.start()
 
-    def stop(self):
+    def stop(self) -> bool:
+        """Ask the worker to stop and wait up to 20 s. True when it has stopped."""
         self.running = False
+        if getattr(self, "halt", None):
+            self.halt.set()
         if self.thread:
             self.thread.join(timeout=20)
+            return not self.thread.is_alive()
+        return True
+
+    def need(self) -> int:
+        """Camera frames the next model pass takes (the page sizes its send window from this)."""
+        eng = self.engine
+        return eng.frames_needed() if hasattr(eng, "frames_needed") else (1 if eng.n_latents == 0 else 4 * eng.cfg.chunk)
 
     def _take(self, n: int):
         """The n newest camera frames, evenly spread over everything that arrived since the last take."""
@@ -172,21 +183,22 @@ class Session:
         self.stats["dropped"] += len(items) - n
         return [items[i] for i in idx]
 
-    def _work(self):
+    def _work(self, halt):
         import torch
         eng = self.engine
-        while self.running:
+        while not halt.is_set():
             with self.lock:
                 cfg_msg, self.pending_cfg = self.pending_cfg, None
                 reset, self.want_reset = self.want_reset, False
+            got = None
             try:
                 if cfg_msg:
                     self._apply_config(cfg_msg)
-                    self._emit_text({"type": "config", "config": self.public_config()})
                 if reset:
                     eng.reset()
-                need = eng.frames_needed() if hasattr(eng, "frames_needed") else (1 if eng.n_latents == 0 else 4 * eng.cfg.chunk)
-                got = self._take(need)
+                if cfg_msg:      # after the reset, so "need" is what the next pass really takes
+                    self._emit_text({"type": "config", "config": self.public_config(), "need": max(self.need(), 4 * getattr(eng.cfg, "chunk", 1))})
+                got = self._take(self.need())
                 if got is None:
                     time.sleep(0.004); continue
                 frames = torch.stack([f for _, f in got])
@@ -201,8 +213,8 @@ class Session:
                     frames = fit(frames, w, h)
                 takes_depth = self.args.engine == "sd" or self.args.engine.startswith("nano")
                 out, tm = eng.step(frames, depth) if (depth is not None and takes_depth) else eng.step(frames)
-                if out is None:
-                    continue
+                if out is None:      # frames were used but no picture came out (encoder filling up, or a still frame skipped)
+                    self._emit_text({"type": "ack", "t": got[-1][0], "need": self.need()}); continue
                 self.stats["latents"] += 1
                 if self.args.heartbeat:
                     try:
@@ -211,13 +223,15 @@ class Session:
                         pass
                 arr = (out.clamp(0, 1) * 255).round().byte().permute(0, 2, 3, 1).cpu().numpy()
                 head = {"t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"],
-                        "per": len(got)}
+                        "per": len(got), "need": self.need()}
                 for i, a in enumerate(arr):
                     self._emit_frame(dict(head, i=i), a)
             except Exception as e:                      # keep the stream alive; tell the page
                 import traceback; traceback.print_exc()
                 self._emit_text({"type": "error", "message": f"{type(e).__name__}: {e}"[:400]})
                 eng.reset(); time.sleep(0.5)
+                if got:          # those frames are gone: say so, or the page waits for an answer that never comes
+                    self._emit_text({"type": "ack", "t": got[-1][0], "need": self.need()})
 
     def _emit_frame(self, head: dict, arr: np.ndarray):
         from PIL import Image
@@ -247,7 +261,10 @@ class Session:
         if len(data) < 16 or len(data) > 4_000_000:
             return
         (t_ms,) = struct.unpack("<d", data[:8])
-        img = Image.open(io.BytesIO(data[8:])).convert("RGB")
+        try:
+            img = Image.open(io.BytesIO(data[8:])).convert("RGB")
+        except Exception:           # not a picture: ignore it
+            return
         if img.width * img.height > 1280 * 1280:
             return
         f = torch.from_numpy(np.asarray(img)).permute(2, 0, 1).float() / 255.0
@@ -256,10 +273,28 @@ class Session:
         self.stats["frames_in"] += 1
 
 
+def gpu_name(eng) -> str:
+    try:
+        import torch
+        dev = str(eng.device)
+        if "cuda" in dev and torch.cuda.is_available():
+            return f"{torch.cuda.get_device_name(0)} ({torch.cuda.get_device_properties(0).total_memory / 2**30:.0f} GB)"
+        if "mps" in dev or "mlx" in dev:
+            import platform, subprocess
+            chip = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip()
+            return chip or platform.machine()
+    except Exception:
+        pass
+    return ""
+
+
 def info(app) -> dict:
     s: Session = app["session"]
     eng = s.engine
-    return {"name": "electric-sheep", "model": app["args"].model_name, "engine": app["args"].engine, "device": str(eng.device),
+    model = "SD-Turbo" if app["args"].engine == "sd" else app["args"].model_name
+    return {"name": "electric-sheep", "model": model, "engine": app["args"].engine, "device": str(eng.device),
+            "gpu": app.get("gpu", ""), "need": max(s.need(), 4 * getattr(eng.cfg, "chunk", 1)), "max_minutes": app["args"].max_minutes,
+            "idle_minutes": app["args"].idle_minutes,
             "dtype": str(eng.dtype).replace("torch.", ""), "busy": app["busy"], "config": s.public_config(),
             "student": bool(getattr(eng, "lora_meta", {})), "layers": len(getattr(eng, "layer_ids", [])) or None,
             "sizes": ["512x512", "640x384", "768x448"] if app["args"].engine == "sd" else
@@ -267,14 +302,36 @@ def info(app) -> dict:
             "styles": app["styles"], "token_required": bool(app["token"])}
 
 
+def origin_allowed(request) -> bool:
+    """May the page that sent this request use the server? Scripts send no Origin and pass. A page passes when the
+    server itself served it (same host), or when its origin is in --origins (the public studio page by default). This
+    keeps other web sites open in the same browser from driving a server on this computer, which runs without a token."""
+    origin = request.headers.get("Origin")
+    if not origin:
+        return True
+    try:
+        from urllib.parse import urlsplit
+        o = urlsplit(origin)
+    except ValueError:
+        return False
+    if o.netloc and o.netloc == request.host:
+        # "Same host" is only trustworthy when the name really is this computer: with DNS rebinding a foreign page can
+        # make both headers carry its own name. A server with a token is protected by the token instead.
+        host = request.host.rsplit(":", 1)[0] if not request.host.endswith("]") else request.host
+        if request.app["token"] or host in ("127.0.0.1", "localhost", "[::1]"):
+            return True
+    return origin.rstrip("/") in request.app["origins"]
+
+
 @web.middleware
 async def cors(request, handler):
+    ok = origin_allowed(request)
     if request.method == "OPTIONS":
         resp = web.Response()
     else:
         resp = await handler(request)
     origin = request.headers.get("Origin")
-    if origin:
+    if origin and ok:
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
         resp.headers["Vary"] = "Origin"
@@ -288,6 +345,8 @@ async def health(request):
 
 async def ws_handler(request):
     app = request.app
+    if not origin_allowed(request):
+        return web.Response(status=403, text="This page may not use this server. Start the server with --origins <the page's origin>.")
     ws = web.WebSocketResponse(max_msg_size=4_500_000, heartbeat=20)
     await ws.prepare(request)
     try:
@@ -296,18 +355,38 @@ async def ws_handler(request):
     except Exception:
         hello = {}
     tok = app["token"]
-    if hello.get("type") != "hello" or (tok and not hmac.compare_digest(str(hello.get("token", "")), tok)):
-        await ws.send_json({"type": "error", "code": "token", "message": "The server did not accept the token."})
-        await ws.close(); return ws
-    if app["busy"]:
-        await ws.send_json({"type": "error", "code": "busy", "message": "Another tab is using this server."})
-        await ws.close(); return ws
-    app["busy"] = True
+    if not isinstance(hello, dict) or hello.get("type") != "hello" or \
+            (tok and not hmac.compare_digest(str(hello.get("token", "")).encode(), tok.encode())):
+        try:        # the socket may already be gone (a probe, a closed tab)
+            await ws.send_json({"type": "error", "code": "token", "message": "The server did not accept the token."})
+            await ws.close()
+        except Exception:
+            pass
+        return ws
+    # One stream at a time, and the newest connection wins: a reload, a reconnect after a network drop or a second
+    # tab of the same person (it holds the token) takes over; the earlier socket is told and closed.
+    async with app["takeover"]:
+        old = app["current"]
+        if old is not None:
+            try:
+                await old["ws"].send_json({"type": "error", "code": "replaced", "message": "Another tab took over this server."})
+                await old["ws"].close()
+            except Exception:
+                pass
+            try:
+                await asyncio.wait_for(old["done"].wait(), timeout=30)
+            except asyncio.TimeoutError:
+                try:
+                    await ws.send_json({"type": "error", "code": "busy", "message": "The server is still finishing the previous stream. Try again in a moment."})
+                    await ws.close()
+                except Exception:
+                    pass
+                return ws
+        me = {"ws": ws, "done": asyncio.Event()}
+        app["current"] = me; app["busy"] = True
     s: Session = app["session"]
     out_q: asyncio.Queue = asyncio.Queue(maxsize=48)
-    s.start(asyncio.get_running_loop(), out_q)
-    await ws.send_json({"type": "hello", "info": info(app)})
-    started = time.time()
+    task = None
 
     async def pump():
         while True:
@@ -317,8 +396,11 @@ async def ws_handler(request):
             else:
                 await ws.send_bytes(item)
 
-    task = asyncio.create_task(pump())
-    try:
+    try:        # from here on the slot is always given back, whatever fails (a socket that died while it waited, too)
+        s.start(asyncio.get_running_loop(), out_q)
+        await ws.send_json({"type": "hello", "info": info(app)})
+        started = time.time()
+        task = asyncio.create_task(pump())
         async for msg in ws:
             if time.time() - started > app["args"].max_minutes * 60:
                 await ws.send_json({"type": "error", "code": "time", "message": "Session time limit reached."}); break
@@ -335,12 +417,26 @@ async def ws_handler(request):
                 elif m.get("type") == "reset":
                     with s.lock:
                         s.want_reset = True
+                        s.inbox.clear()
+                elif m.get("type") == "ping":          # the page measures the link with this; it never touches the GPU
+                    try:
+                        out_q.put_nowait(json.dumps({"type": "pong", "t": m.get("t")}))
+                    except asyncio.QueueFull:
+                        pass
             elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
+    except ConnectionError:         # the socket died under us (e.g. while this connection waited its turn)
+        pass
     finally:
-        task.cancel()
-        await asyncio.get_running_loop().run_in_executor(None, s.stop)
-        app["busy"] = False
+        if task:
+            task.cancel()
+        # The engine is free only when the worker has really stopped: a long pass (a 40-step keyframe on a slow GPU)
+        # can outlast one join, and the next stream must not start beside it.
+        while not await asyncio.get_running_loop().run_in_executor(None, s.stop):
+            pass
+        if app["current"] is me:
+            app["current"] = None; app["busy"] = False
+        me["done"].set()
     return ws
 
 
@@ -373,7 +469,7 @@ def build_engine(args):
         tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps or 4, 4), control=args.control, fps=args.fps)
         if args.engine == "nano-mlx":
             from .mlx_transfer import TransferStreamMLX
-            return TransferStreamMLX(args.model, args.taehv, tcfg, dtype=args.dtype)
+            return TransferStreamMLX(args.model, args.taehv, tcfg, dtype=args.dtype, quant=args.quant)
         import torch
         from .transfer_engine import TransferStream
         dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, None: None}[args.dtype]
@@ -385,7 +481,7 @@ def build_engine(args):
     lora = args.lora if (args.lora and Path(args.lora).exists()) else None
     if args.engine == "mlx":
         from .mlx_engine import CosmosStreamMLX
-        eng = CosmosStreamMLX(args.model, args.taehv, cfg, dtype=args.dtype, lora=lora)
+        eng = CosmosStreamMLX(args.model, args.taehv, cfg, dtype=args.dtype, lora=lora, quant=args.quant)
     else:
         import torch
         from .engine import CosmosStream
@@ -411,6 +507,10 @@ def main():
                          "nano/nano-mlx: Cosmos3-Nano-Sim-Transfer (depth or edges in, generated video out)")
     ap.add_argument("--control", default="depth", choices=("depth", "edge"), help="nano engines: the control signal made from the camera")
     ap.add_argument("--low-vram", action="store_true", help="keep only the tower in use on the GPU")
+    ap.add_argument("--origins", default="https://grassyhilltop.github.io",
+                    help="comma list of web origins whose pages may use this server, besides pages it serves itself")
+    ap.add_argument("--idle-minutes", type=float, default=0, help="shown to the page: the VM lets go after this long without frames")
+    ap.add_argument("--quant", default=None, help="mlx engines: store the generation tower in fewer bits: 8, 6, 4, mxfp8, mxfp4, nvfp4")
     ap.add_argument("--device", default=None, help="cuda, mps or cpu (default: best available)")
     ap.add_argument("--dtype", default=None, choices=("bf16", "fp16", "fp32"))
     ap.add_argument("--host", default="127.0.0.1"); ap.add_argument("--port", type=int, default=8790)
@@ -452,12 +552,17 @@ def main():
         if args.style == "watercolor":
             args.style = "anime" if args.engine == "sd" else "photo"
     t0 = time.time(); engine = build_engine(args)
+    if args.style == "watercolor" and getattr(engine, "lora_meta", None):
+        args.style = "pixar"           # the student was trained on pixar, anime and comic prompts; start on one of them
     if args.fast and not engine.lora_meta and args.engine in ("torch", "mlx"):
         c = engine.cfg; c.steps, c.strength, c.cache, c.window, c.key_steps, c.feedback = 1, 0.5, "last_step", 2, 0, 0.0
     print(f"engine {args.engine} ready on {engine.device} in {time.time() - t0:.1f}s", flush=True)
     app = web.Application(middlewares=[cors], client_max_size=8 * 2**20)
     app["args"], app["token"], app["busy"], app["styles"] = args, token, False, list(STYLES)
+    app["current"], app["takeover"] = None, asyncio.Lock()
+    app["origins"] = {o.strip().rstrip("/") for o in args.origins.split(",") if o.strip()}
     app["session"] = Session(engine, args)
+    app["gpu"] = gpu_name(engine)
     if hasattr(engine, "warmup") and (args.compile or args.engine == "mlx"):
         t0 = time.time(); engine.warmup(); print(f"warmed up in {time.time() - t0:.1f}s", flush=True)
     app.router.add_get("/", index); app.router.add_get("/health", health); app.router.add_get("/ws", ws_handler)

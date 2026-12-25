@@ -8,6 +8,7 @@
 # First run downloads 30 GB (nvidia/Cosmos3-Nano-Sim-Transfer, license OpenMDW 1.1, not gated) after asking.
 #   CONTROL=edge ./Electric-Sheep-Nano.command    Canny edges instead of estimated depth
 #   STEPS=2 ./Electric-Sheep-Nano.command         2 of the 4 distilled steps (faster; quality unknown)
+#   QUANT=8 ./Electric-Sheep-Nano.command         8-bit weights: 7 GB in memory instead of 14 (QUANT=4: 4 GB)
 setopt null_glob
 ROOT=${0:A:h:h}; MODELS=${MODELS:-$HOME/devlocal/models}
 NANO=$MODELS/nvidia/Cosmos3-Nano-Sim-Transfer; TAE=$MODELS/madebyollin/taehv
@@ -27,6 +28,6 @@ export PYTORCH_ENABLE_MPS_FALLBACK=1
 echo "Loading reads 30 GB once per prompt change (the text tower) and keeps 14 GB in memory. The page opens when ready."
 ( for i in {1..900}; do sleep 1; curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && { open "http://127.0.0.1:$PORT/"; break; }; done ) &
 .venv/bin/python -m cosmos_stream.server --engine nano-mlx --model "$NANO" --taehv "$TAE" --port "$PORT" --width 832 --height 480 \
-  --steps $STEPS --control $CONTROL --style photo "$@"
+  --steps $STEPS --control $CONTROL --style photo ${QUANT:+--quant=$QUANT} "$@"
 rc=$?; [[ $rc -ne 0 ]] && echo "The server stopped with code $rc (the error is printed above)."
 echo; read -k1 "?Stopped. Press any key to close."

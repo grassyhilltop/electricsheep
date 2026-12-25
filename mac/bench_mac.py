@@ -29,7 +29,12 @@ args = ap.parse_args()
 
 SIZES = [(448, 256)] + ([] if args.quick else [(640, 352), (832, 480)])
 W = ROOT / "weights"
-SETS = [("student", W / "edge_student.safetensors"), ("pruned student", W / "edge_student_pruned16.safetensors"), ("plain model", None)]
+# (label, adapter, quantization of the generation tower): the 8- and 4-bit rows answer "is it faster in fewer bits on this Mac?"
+SETS = [("student", W / "edge_student.safetensors", None), ("student, 8-bit weights", W / "edge_student.safetensors", "8"),
+        ("student, 4-bit weights", W / "edge_student.safetensors", "4"),
+        ("pruned student", W / "edge_student_pruned16.safetensors", None), ("plain model", None, None)]
+if args.engine != "mlx":
+    SETS = [s for s in SETS if s[2] is None]
 neg = Path(args.model) / "assets/negative_prompt.json"
 negative = json.dumps(json.loads(neg.read_text())) if neg.exists() else ""
 chip = ""
@@ -61,14 +66,14 @@ def settings(kind, meta):
     return [("1 pass per 4 frames (soft)", fast), ("2 steps + cache pass, keyframe", two)]
 
 
-for kind, lora in SETS:
+for kind, lora, quant in SETS:
     if args.only_sd or (lora is not None and not lora.exists()):
         continue
     try:
         t0 = time.time()
         if args.engine == "mlx":
             from cosmos_stream.mlx_engine import CosmosStreamMLX
-            eng = CosmosStreamMLX(args.model, args.taehv, StreamConfig(), dtype=args.dtype, lora=str(lora) if lora else None)
+            eng = CosmosStreamMLX(args.model, args.taehv, StreamConfig(), dtype=args.dtype, lora=str(lora) if lora else None, quant=quant)
         else:
             from cosmos_stream.engine import CosmosStream
             eng = CosmosStream(args.model, args.taehv, StreamConfig(), dtype={"fp16": torch.float16, "fp32": torch.float32, "bf16": torch.bfloat16}[args.dtype],
@@ -78,7 +83,7 @@ for kind, lora in SETS:
         import traceback; traceback.print_exc()
         results["runs"].append({"weights": kind, "error": f"{type(e).__name__}: {e}"}); continue
     for (w, h) in SIZES:
-        for label, edit in settings(kind, eng.lora_meta):
+        for label, edit in settings(kind, eng.lora_meta)[:1 if quant else None]:
             try:
                 eng.cfg = edit(StreamConfig(width=w, height=h)); eng.reset()
                 eng.set_prompt(structured_prompt("A person at a desk, seen by a webcam.", "anime", w, h), negative)

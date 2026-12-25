@@ -33,9 +33,11 @@ MLX throughput; `mac/Benchmark.command` replaces it with measurements.
 Each opens the studio at http://127.0.0.1:8790 with four sources: camera, a three.js 3D scene, a demo clip, a video
 file. Options are listed at the top of each launcher (`SIZE=`, `STEPS=`, `ENGINE=torch`, …).
 
-**Colab.** Open `colab/electricsheep_colab.ipynb`, pick a GPU runtime, run all, click the printed link. It opens the
-studio connected to that GPU through a Cloudflare tunnel. The token rides after the `#` of the link and is only ever
-sent inside the WebSocket.
+**Colab.** In the studio, "Use a Colab GPU" opens `colab/electricsheep_colab.ipynb`. Pick a GPU runtime, run all,
+click the printed link: the studio shows which server the link points to, asks, waits until the new tunnel address
+answers and connects. The token rides after the `#` of the link and is only ever sent inside the WebSocket. The page
+reconnects by itself after a drop or a reload; a hidden tab sends nothing; the notebook lets go of the GPU after
+20 idle minutes. `ENGINE = "sd"` in the first cell serves SD-Turbo instead of the Cosmos student.
 
 **Anywhere with the weights.**
 
@@ -70,6 +72,25 @@ edges, blur, segmentation) and a caption, which is exactly "a 3D scene drives th
 
 **A 3D scene as the source.** `docs/world.js` is a small three.js world with a moving camera. The studio sends its
 exact depth beside the colour image, so `sd` and `nano` do not have to estimate it.
+
+## Why two engines
+
+For a webcam today the image route gives the better picture, so why keep Cosmos? Speed (4 frames per pass: 45 to 49 fps
+against 6.5 on the same T4), licence (OpenMDW 1.1 against Stability's revenue-capped community licence and an unclear
+ControlNet licence), and modes an image model does not have: structure-in, video-out with memory (Nano-Sim-Transfer)
+and camera-pose conditioning for predicting frames ahead. What does not hold here: "steadier video" (the two routes
+measure the same on a seated webcam clip; fast motion was not tested) and robotics-grade physics. The full table is on
+the site; sources are in `docs/RESEARCH.md`.
+
+## Quantization
+
+Measured on the real weights (`bench/quant_drift.py`, `results/round3/`): 8-bit weights for the generation tower are
+indistinguishable from 16-bit (57 dB), 6-bit is still clean (45 dB), 4-bit shows a small loss (34 dB), 3-bit breaks
+faces; errors do not build up through the KV cache. For speed it helps only where the chip multiplies in integers or
+FP8: not on the Mac's GPU in MLX by default (expect about 0%), 1.1 to 1.9× in published TensorRT INT8/FP8 results on
+NVIDIA. Its real use here is memory: Nano's tower goes from 14 GB to about 7 (8-bit) or 4 (4-bit).
+`QUANT=8 mac/Electric-Sheep.command` turns it on; `mac/Benchmark.command` times 16-, 8- and 4-bit on the Mac itself.
+A quantization-aware version of the distillation would only be worth it at 4 bits or for an INT8 engine on a T4.
 
 ## How the Cosmos engine works
 
@@ -134,7 +155,7 @@ Round one (plain model):
 * **Diffusion Studio** (SD-Turbo with depth and canny ControlNets on Core ML) lives in the private repository
   `grassyhilltop/tiny-cua`, branch `rlvr-transfer-eval`, under `demo/fast-eyes/dev/research/diffusion/live/`.
 * Colab runs follow `tiny-cua/docs/COLAB.md`: every VM has a hard cap and an idle release, tokens are never printed.
-  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h). About US$0.10 a unit.
+  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h), round three COLAB_R3. About US$0.10 a unit.
 * Weights: Cosmos3-Edge and Nano-Sim-Transfer are under OpenMDW 1.1; TAEHV and TAESD are MIT; SD-Turbo is under
   Stability AI's community licence. Only the student adapter is stored here. The people in the clips under
   `docs/media/` were generated with Cosmos3-Edge; nobody real appears.
