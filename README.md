@@ -9,9 +9,9 @@ holds three stream engines behind one server and one studio page, the measuremen
 
 | Engine | What it is | Measured | Styling | On an M5 Max (estimate, not measured) |
 |---|---|---|---|---|
-| `torch` / `mlx` | **Cosmos3-Edge with a distilled student adapter**: one transformer pass per 4 frames | 49 to 67 fps at 448 × 256 (83 compiled), 50 at 640 × 352, 28 to 31 at 832 × 480 on a Colab T4; warp error 2.5 to 3.0 | STUDENT_STYLING | camera rate at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480 |
+| `torch` / `mlx` | **Cosmos3-Edge with a distilled student adapter**: one transformer pass per 4 frames | 61 to 64 fps at 448 × 256 (83 compiled), 45 to 49 at 640 × 352, 27.5 at 832 × 480 on a Colab T4; warp error 2.4 to 2.7 | one clean "animated" look; the prompt only nudges it | camera rate at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480 |
 | `sd` | **SD-Turbo + depth ControlNet + fixed noise + feature bank**: one UNet pass per frame, no training | warp error 22.8 → 2.5 (camera clip itself: 1.3); 5 to 6 fps on a T4 | strong, set by the prompt | 10 to 15 fps in PyTorch on the Mac GPU |
-| `nano` / `nano-mlx` | **Cosmos3-Nano-Sim-Transfer**: depth or edges in, video generated from noise in 4 distilled steps | NANO_MEASURED | from the caption | 2.5 to 5 fps |
+| `nano` / `nano-mlx` | **Cosmos3-Nano-Sim-Transfer**: depth or edges in, video generated from noise in 4 distilled steps | **not run with the real weights**: Colab had no A100 or L4 on 25 Dec; engine checked for mechanics on a small model. NVIDIA reports 14.6 fps on an H100 | from the caption | 2.5 to 5 fps |
 
 Warp error: each output frame is moved along the input clip's optical flow and compared with the next output frame
 (0 to 255); it measures change the camera did not cause (`bench/consistency.py`). Every number traces to `results/`.
@@ -55,7 +55,7 @@ python bench/ws_client.py --video clip.mp4        # a headless stand-in for the 
 
 **Cosmos student.** Cosmos3-Edge needs about 20 guided steps. `train/` distils it: a slow teacher (3 frame groups
 denoised jointly, 20 guided steps) makes targets from generated webcam-like clips, and a rank-32 adapter on the
-generation tower learns to land there in one pass while rolling through its own short KV cache. 15 minutes on a T4;
+generation tower learns to land there in one pass while rolling through its own short KV cache. 16 minutes on a T4;
 the adapter is 46 MB (`weights/edge_student.safetensors`). The student keeps the teacher's look, so the teacher's
 settings decide the styling.
 
@@ -111,7 +111,7 @@ Round one (plain model):
 ## Next
 
 1. Run the launchers and `mac/Benchmark.command` on the M5 Max: no Mac number has been measured.
-2. NANO_NEXT
+2. Run `bench/transfer_bench.py` on a GPU with 24 GB or more: the first real test of the Nano transfer engine (commands in `docs/HANDOFF.md`).
 3. Put the feature bank into Diffusion Studio's Core ML graphs (self-attention features as graph inputs and outputs).
 4. A student trained with a distribution-matching or adversarial loss, for sharper 2 to 4 step results.
 
@@ -134,7 +134,7 @@ Round one (plain model):
 * **Diffusion Studio** (SD-Turbo with depth and canny ControlNets on Core ML) lives in the private repository
   `grassyhilltop/tiny-cua`, branch `rlvr-transfer-eval`, under `demo/fast-eyes/dev/research/diffusion/live/`.
 * Colab runs follow `tiny-cua/docs/COLAB.md`: every VM has a hard cap and an idle release, tokens are never printed.
-  Round one used 4.0 compute units; round two COLAB_R2.
+  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h). About US$0.10 a unit.
 * Weights: Cosmos3-Edge and Nano-Sim-Transfer are under OpenMDW 1.1; TAEHV and TAESD are MIT; SD-Turbo is under
   Stability AI's community licence. Only the student adapter is stored here. The people in the clips under
   `docs/media/` were generated with Cosmos3-Edge; nobody real appears.

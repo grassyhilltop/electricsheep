@@ -1,73 +1,86 @@
 # Hand-off: where Electric Sheep stands
 
-Written 25 Dec 2026, about 1 am US Eastern, during round two. Read this first; `docs/index.html` is the public
-write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number.
+Written 25 Dec 2026, 1:45 am US Eastern, at the end of round two. Read this first; `docs/index.html` is the public
+write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
 
 ## What was asked
 
 Round one: can a Cosmos 3 model restyle a webcam in real time on a Mac, using StreamDiffusion's tricks. Round two
 (the owner's words): distil Edge, "FPS is king", tailor to the chip, then "best balance of FPS, image quality of
 styling (its very poor in those screenshots), temporal consistency (so a webcam test or 3d scene streaming test will
-work consistently)". The owner will test on an M5 Max (48 GB, macOS 26.4) and asked for simple `.command` launchers.
+work consistently)". The owner will test on an M5 Max (48 GB, macOS 26.4) and asked for simple `.command` launchers,
+and asked that Nano be benchmarked on Colab rather than dismissed.
 
 ## What exists
 
 Three engines behind one server (`python -m cosmos_stream.server --engine …`) and one page (`docs/studio.html`):
 
-| Engine | File | State |
+| Engine | Files | State |
 |---|---|---|
-| `torch`, `mlx`: Cosmos3-Edge stream, with a distilled student adapter | `cosmos_stream/engine.py`, `mlx_engine.py`, `lora.py` | measured on L4 and T4; MLX matches PyTorch; never run on a Mac |
-| `sd`: SD-Turbo + depth ControlNet + fixed noise + feature bank | `cosmos_stream/sd_engine.py` | measured on a T4; never run on a Mac (PyTorch MPS path) |
+| `torch`, `mlx`: Cosmos3-Edge stream with a distilled student adapter | `cosmos_stream/engine.py`, `mlx_engine.py`, `lora.py`, `weights/edge_student.safetensors` | measured on L4 and T4, also through the real server; MLX matches PyTorch; never run on a Mac |
+| `sd`: SD-Turbo + depth ControlNet + fixed noise + feature bank | `cosmos_stream/sd_engine.py`, `depth.py` | measured on a T4, also through the real server; never run on a Mac (PyTorch MPS path) |
 | `nano`, `nano-mlx`: Cosmos3-Nano-Sim-Transfer | `cosmos_stream/transfer_engine.py`, `mlx_transfer.py` | written from NVIDIA's code (`docs/NANO_SIM_TRANSFER_SPEC.md`), mechanics tested on a small random model; **never run with the real weights** |
 
 Sources in the studio: camera, a three.js world (`docs/world.js`, sends exact depth to `sd` and `nano`), a demo clip,
-a file. Launchers in `mac/`: `Electric-Sheep.command` (Cosmos student, MLX), `Electric-Sheep-SD.command`,
-`Electric-Sheep-Nano.command`, `Benchmark.command`.
+a file. Launchers in `mac/`: `Electric-Sheep.command` (Cosmos student, MLX, 640 × 352), `Electric-Sheep-SD.command`,
+`Electric-Sheep-Nano.command`, `Benchmark.command`. All four pass `zsh -n`; none has been executed on a Mac.
 
-## What was measured (T4, half precision, unless said)
+## What was measured (Colab T4, half precision)
 
-* Student (one pass per 4 frames): 67 fps eager and 83 compiled at 448 × 256; 50 at 640 × 352; 28 to 31 at 832 × 480.
-  Its 20-step teacher: 1.28 fps. Held-out latent error against the teacher: 0.114 (plain model 0.182).
+* Student, one pass per 4 frames: 61 to 64 fps at 448 × 256, 45 to 49 at 640 × 352, 27.5 at 832 × 480 (eager);
+  83 fps at 448 × 256 compiled. Two steps at 640 × 352: 28.5 fps. Its teacher: 0.8 fps. Warp error 2.4 to 2.7.
+  Held-out latent error against the teacher: 0.067 (plain model 0.122).
 * SD-Turbo 512²: warp error 22.8 frame by frame, 3.8 with fixed noise, 2.5 with the bank in every attention layer
-  (the camera clip itself: 1.3); 5 to 6 fps on the T4.
-* Cosmos student warp error: 2.5 at 832 × 480, 3.0 at 640 × 352.
+  (the camera clip itself: 1.3); 5 to 6 fps on the T4. On the 3D scene with supplied depth: 2.4 at one pass,
+  3.7 at two, 4.3 at four.
 * One generation-tower pass at 448 × 256: eager 50 to 54 ms, `torch.compile` 27.0, TensorRT 25.5 (manual attention;
   the fused attention layer refuses pre-Ampere GPUs).
+* `low_vram` (one tower on the GPU): 2.85 GB instead of 5.99 GB for Edge, identical output, 3.9 s per prompt change.
 * Warp error rewards blur: the plain model's smeared one-pass output scores 2.7. Read it next to the pictures.
 
 ## What is not known
 
 * **Any speed on a Mac.** All Mac figures are arithmetic.
 * Whether the Nano engine produces a picture with real weights. Open points: depth normalisation, whether TAEHV
-  latents are close enough to Wan VAE latents for the control stream, which prompt duration to state.
-* Student speed on an L4 or A100 with `--compile`: Colab gave only a T4 on 25 Dec (A100, L4 and G4 returned 503, and
-  the account allows one GPU session at a time).
+  latents are close enough to Wan VAE latents for the control stream (`--wan-vae` in the benchmark isolates this),
+  which prompt duration to state.
+* Student speed on an L4 or A100 with `--compile`.
+
+## Blocked: the Nano benchmark
+
+Colab returned HTTP 503 for A100 and L4 on every attempt on 25 Dec (last tried 06:30 to 06:42 UTC), and the account
+runs one GPU session at a time. Nano does not fit a T4 (14 GB generation tower, 15 GB text tower). When a GPU with
+24 GB or more is available:
+
+```bash
+export ESHEEP_VM=esnano CAP_MIN=100 IDLE_MIN=25 SETUP_MODEL=nano
+cloud/cx.sh new A100            # or L4; then wait for /content/SETUP_DONE (30 GB download)
+cloud/cx.sh sync                # ships the code and bench/clips to /content/es
+cloud/cx.sh bg nano 'cd /content/es; M=/content/models; python3 bench/transfer_bench.py --model $M/Cosmos3-Nano-Sim-Transfer --taehv $M/taehv --video bench/clips/webcam_person.mp4 --out /content/out/nano_webcam --sweep bench/sweeps/transfer_webcam.json --wan-vae; python3 bench/transfer_bench.py --model $M/Cosmos3-Nano-Sim-Transfer --taehv $M/taehv --video bench/clips/world_rgb.mp4 --depth-video bench/clips/world_depth.mp4 --frames 97 --out /content/out/nano_world --sweep bench/sweeps/transfer_world.json'
+```
+
+The clips are in `bench/clips/`. If the picture is wrong with TAEHV and right with `--wan-vae`,
+the control stream needs the real VAE encoder; if both are wrong, compare one latent against NVIDIA's
+`cosmos-framework` before changing anything else. Stop the VM by name when done and report the units.
 
 ## Findings worth keeping
 
 1. A one-frame-group-at-a-time teacher is poor even at 20 guided steps. The teacher must look ahead (3 groups,
    exact context). The student stays causal.
-2. The student's look is capped by the teacher's. At 448 × 256 the teacher's styles were mild, so the first student
-   has one mild look and ignores the style prompt. At 640 × 352 the same teacher settings give strong, distinct
-   Pixar and anime looks (`bench/sweeps/teacher_ab3.json`); a second student was being trained from that when this
-   was written (see "In flight").
-3. For SD-Turbo, fixed noise does most of the work (22.8 → 3.8); the feature bank does the rest (→ 2.5). Fresh noise
-   changes the person's identity every frame.
-4. A depth render over a camera's full near-to-far range is almost black; the ControlNet then invents a layout.
+2. The student's look is capped by the teacher's. A long description of the scene pulls the teacher to a photographic
+   look; a short generic sentence lets the style words act. Even then the teacher's style is strongest in the first
+   second and fades, so the student has one "animated" look and the prompt only nudges it.
+3. Train at 640 × 352, not 448 × 256: faces have enough tokens, and the adapter carries over to other sizes.
+4. For SD-Turbo, fixed noise does most of the work (22.8 → 3.8); the feature bank does the rest (→ 2.5). Fresh noise
+   changes the person's identity every frame. More passes per frame add style and cost steadiness.
+5. A depth render over a camera's full near-to-far range is almost black; the ControlNet then invents a layout.
    `world.js` uses a tight range for the depth pass and the engines stretch supplied depth to the full range.
-5. Pruning to 16 layers is 1.5× faster and visibly worse on faces. 320 × 192 is too small for faces.
-
-## In flight when this was written
-
-A second student ("v2") on the T4: teacher records at 640 × 352 in three styles (pixar, anime, comic), 3,000
-updates, then evaluation into `/content/out/eval_v2` and `/content/out/world_v2`. If `weights/edge_student.safetensors`
-is dated after 05:30 UTC on 25 Dec, or the section "Round two, second student" exists in the site, it landed.
-Otherwise the first student is what ships.
+6. Pruning to 16 layers is 1.5× faster and visibly worse on faces. 320 × 192 is too small for faces.
 
 ## Next, in order
 
-1. On the Mac: run the three launchers and `mac/Benchmark.command`; record what breaks.
-2. Nano-Sim-Transfer on a 24 GB+ GPU: `python bench/transfer_bench.py` (first real test of that engine).
+1. On the Mac: run the launchers and `mac/Benchmark.command`; record what breaks.
+2. The Nano benchmark above.
 3. The feature bank inside Diffusion Studio's Core ML graphs.
 4. A student with a distribution-matching or adversarial loss for 2 to 4 steps.
 
@@ -75,5 +88,6 @@ Otherwise the first student is what ships.
 
 * Colab: every VM has a hard cap and an idle release (`cloud/vm_guard.sh`); jobs run detached; stop only your own VM
   by name; never print a token; report compute units each turn (about US$0.10 a unit); no large files to Drive.
+  Balance after round two: 276.47 units (round two used 5.26, round one 4.01).
 * Downloads on the Mac go to `~/devlocal/models/<org>/<repo>`; ask before anything over 30 GB or gated.
 * Develop on `claude/zen-clarke-ft82zf`; `main` serves GitHub Pages and may be fast-forwarded.

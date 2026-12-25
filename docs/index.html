@@ -17,7 +17,7 @@
 <main class="page">
   <h1>Real-time restyling of a camera or a 3D scene: two routes, measured</h1>
   <p class="lede">Round two asked for the best balance of styling, steadiness and speed. There are now two engines behind the same
-  studio page. A <b>distilled Cosmos 3 student</b> makes 4 frames per transformer pass: fastest, steady, one mild look.
+  studio page. A <b>distilled Cosmos 3 student</b> makes 4 frames per transformer pass: fastest, steady, one clean "animated" look.
   <b>SD-Turbo with a depth ControlNet and a memory of earlier frames</b> gives strong, prompt-controlled styling that is just as
   steady, at lower frame rates. Neither has been run on the Mac yet; both have launchers.</p>
   <div class="cta">
@@ -97,7 +97,7 @@
     <tr><td>Styling</td><td>one clean "animated" look, prompt nudges it</td><td>strong, set by the prompt</td><td>generates from depth or edges + caption (untested here)</td></tr>
     <tr><td>Steadiness (warp error)</td><td>2.4 to 2.7</td><td>2.2 to 2.9</td><td>trained for it</td></tr>
     <tr><td>Speed measured</td><td>27 to 64 fps on a T4 (83 compiled at 448 × 256)</td><td>5 to 6 fps on a T4</td><td>NVIDIA: 14.6 fps on an H100</td></tr>
-    <tr><td>M5 Max, estimated</td><td>camera rate (30 fps) with room to spare at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480</td><td>12 to 14 fps in PyTorch; about 18 with a Core ML build</td><td>2.5 to 5 fps</td></tr>
+    <tr><td>M5 Max, estimated</td><td>camera rate (30 fps) with room to spare at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480</td><td>10 to 15 fps in PyTorch; about 18 with a Core ML build</td><td>2.5 to 5 fps</td></tr>
     <tr><td>Input</td><td>camera pixels</td><td>camera pixels + depth</td><td>depth, edges or segmentation only</td></tr>
     <tr><td>State</td><td>trained, shipped, launcher</td><td>shipped, launcher</td><td>engine written and checked for mechanics; needs a 24 GB+ GPU to test</td></tr>
   </table></div>
@@ -121,7 +121,7 @@
     <li>A first attempt failed for a mundane reason worth knowing: a depth render over the camera's whole near-to-far range is almost black, and the
       ControlNet then invents a layout. The depth pass now uses a range that hugs the scene, and supplied depth is stretched to the full range.</li>
     <li><b>Nano-Sim-Transfer</b> is NVIDIA's version of exactly this idea: it takes only depth, edges or segmentation plus a caption. Its engine is written
-      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included). NANO_SITE</li>
+      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included). It has not been run with the real 30 GB weights: Colab had no A100 or L4 to give on 25 Dec (HTTP 503 on every attempt), and it does not fit a T4.</li>
   </ul>
 
   <h2>Speed work</h2>
@@ -221,7 +221,7 @@
   <div class="tablewrap"><table>
     <tr><th>Round two</th><th>Result</th></tr>
     <tr><td>A teacher that denoises one frame group at a time</td><td>Frames after the first smear, at every noise level, even with 20 guided steps. The teacher has to look ahead.</td></tr>
-    <tr><td>A 16-layer student (12 of 28 layers removed)</td><td>94 to 100 fps instead of 67, and faces smear. Its held-out error is 0.167 against 0.114.</td></tr>
+    <tr><td>A 16-layer student (12 of 28 layers removed)</td><td>94 to 100 fps instead of 67 (first student, 448 × 256), and faces smear. Its held-out error was 0.167 against 0.114.</td></tr>
     <tr><td>An extra cache pass for the student, or a second step</td><td>Slower and no better: the student was trained through the cheaper cache. Kept as options.</td></tr>
     <tr><td>320 × 192</td><td>65 fps, but a face is too few tokens.</td></tr>
     <tr><td>More noise where the picture moves</td><td>No measurable change.</td></tr>
@@ -276,18 +276,18 @@ open ~/devlocal/electricsheep/mac</code></pre>
     <li><b>The student adapter in MLX.</b> Merging the adapter and dropping layers gives the same result in MLX and PyTorch (3 × 10⁻⁷ on a small model).
       With the real weights this pair was not compared: two copies do not fit a T4.</li>
     <li><b>Nano-Sim-Transfer.</b> Prompt string equal to NVIDIA's reference example; PyTorch and MLX engines agree to 2 × 10⁻⁷ over a stream with
-      history eviction on a small random model of Nano's shape (<code>tests/test_transfer_parity.py</code>). NANO_CHECKED</li>
+      history eviction on a small random model of Nano's shape (<code>tests/test_transfer_parity.py</code>). The restructured forward equals the reference on a model of Nano's shape too (2 × 10⁻⁷). None of this involves the real weights.</li>
   </ul>
 
   <h2>What is next</h2>
   <ol>
     <li><b>Run the three launchers and <code>Benchmark.command</code> on the M5 Max.</b> Everything about Mac speed on this page is arithmetic until then.</li>
-    <li><b>Test Nano-Sim-Transfer on a 24 GB+ GPU</b> (Colab had none to give on 25 Dec), then feed it the 3D scene's depth. It is the model built for
-      "structure in, picture out" and comes distilled; expect a few frames a second on the Mac.</li>
+    <li><b>Test Nano-Sim-Transfer on a 24 GB+ GPU</b> (Colab had none to give on 25 Dec) with <code>bench/transfer_bench.py</code>, then feed it the 3D scene's depth.
+      It is the model built for "structure in, picture out" and comes distilled; expect a few frames a second on the Mac.</li>
     <li><b>Put the memory into Diffusion Studio's Core ML graphs.</b> The feature bank is the piece that steadied SD-Turbo here; in Core ML it means exposing the
       self-attention features as inputs and outputs of the fused graph.</li>
-    <li><b>A stronger Cosmos student.</b> More clips, training at 640 × 352, and a loss that does not average (distribution matching or an adversarial term) for 2 to 4 steps.
-      The style range is capped by the teacher, which only held two looks.</li>
+    <li><b>A stronger Cosmos student.</b> More clips and a loss that does not average (distribution matching or an adversarial term) for 2 to 4 steps.
+      The style range is capped by the teacher, whose own style fades after the first second of a clip.</li>
     <li><b>Time the student on an L4 or A100 with <code>--compile</code>;</b> round two only had a T4.</li>
   </ol>
 
@@ -304,7 +304,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
       and <a href="https://github.com/ochyai/streamdiffusion-mac">streamdiffusion-mac</a>.</li>
     <li><a href="https://github.com/madebyollin/taehv">TAEHV</a> (taew2_2) for the tiny autoencoder; <a href="https://github.com/huggingface/diffusers">diffusers</a> for the reference implementation.</li>
   </ul>
-  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two on a T4 at about 1.2 units an hour. About US$0.10 a unit.</p>
+  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two 5.3 units (one T4, 4 h). About US$0.10 a unit.</p>
 </main>
 </body>
 </html>
