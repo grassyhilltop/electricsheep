@@ -3,6 +3,20 @@
 Updated 25 Dec 2026, about 2:40 am US Eastern, after round three. Read this first; `docs/index.html` is the public
 write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
 
+## Round four in short (25 Dec, about 4 am ET)
+
+Asked: explain the SD-Turbo memory against StreamV2V and StreamDiffusionV2, a memory toggle, an audio-reactive mode,
+speech to prompt, `+++` emphasis, layouts, a better README with GIFs. Done by a workflow (readers, two implementers,
+reviewers, a fixer) and checked on a T4:
+
+* `cosmos_stream/emphasis.py` + `PromptEncoder` in `sd_engine.py`; weight per plus 1.2, capped at 1.7 (measured).
+* `{"type":"mod"}` live modulation and the `preview` depth image in `server.py`; the page's Sound section, `docs/audio.js`,
+  five new scenes in `docs/world.js`, views and insets, Speak / hold V.
+* Real SD-Turbo on a T4: modulation, emphasis and preview work through the server (45 control images for 45 frames);
+  three sound-driven scenes rendered (`bench/audio_demo.py`, `docs/media/audio_scenes.gif`). The pictures follow depth and
+  the pitch colour well; the prompt's content comes through weakly from flat-shaded scenes at one pass.
+* Not tested: real music, a real microphone, real speech recognition, Safari, anything on the Mac.
+
 ## Round three in short (the owner's three questions)
 
 1. **Why keep Cosmos if the image route looks as good?** Frames per pass (45 to 49 fps against 6.5 on a T4), licence
@@ -89,7 +103,7 @@ the control stream needs the real VAE encoder; if both are wrong, compare one la
    look; a short generic sentence lets the style words act. Even then the teacher's style is strongest in the first
    second and fades, so the student has one "animated" look and the prompt only nudges it.
 3. Train at 640 × 352, not 448 × 256: faces have enough tokens, and the adapter carries over to other sizes.
-4. For SD-Turbo, fixed noise does most of the work (22.8 → 3.8); the feature bank does the rest (→ 2.5). Fresh noise
+4. For SD-Turbo, fixed noise does most of the work (22.8 → 3.8); the memory does the rest (→ 2.9 by default, 2.5 in every layer at 5.3 fps instead of 6.0). Fresh noise
    changes the person's identity every frame. More passes per frame add style and cost steadiness.
 5. A depth render over a camera's full near-to-far range is almost black; the ControlNet then invents a layout.
    `world.js` uses a tight range for the depth pass and the engines stretch supplied depth to the full range.

@@ -14,11 +14,22 @@
 </header>
 
 <main class="studio-grid">
-  <section class="stage">
+  <section class="stage" id="stage" data-layout="side">
     <div class="panes">
-      <figure><canvas id="cin" width="448" height="256"></canvas><figcaption>Camera <span id="inStat"></span></figcaption></figure>
-      <figure><canvas id="cout" width="448" height="256"></canvas><figcaption><span id="outName">Model</span> <span id="outStat"></span></figcaption></figure>
+      <figure id="figIn"><canvas id="cin" width="448" height="256"></canvas><figcaption><span id="inName">Camera</span> <span id="inStat"></span></figcaption></figure>
+      <figure id="figOut">
+        <div class="outwrap">
+          <canvas id="cout" width="448" height="256"></canvas>
+          <div class="insets" id="insets" hidden>
+            <figure id="fInsSrc"><canvas id="iSrc" width="256" height="146"></canvas><figcaption>sent</figcaption></figure>
+            <figure id="fInsCtl" hidden><canvas id="iCtl" width="256" height="146"></canvas><figcaption>depth map</figcaption></figure>
+            <figure id="fInsScene" hidden><canvas id="iScene" width="256" height="154"></canvas><figcaption>3D scene</figcaption></figure>
+          </div>
+        </div>
+        <figcaption><span id="outName">Model</span> <span id="outStat"></span></figcaption>
+      </figure>
     </div>
+    <button id="btnBack" type="button">Back (Esc)</button>
     <div class="stats" id="stats" aria-live="polite">Connect to a server, then start a source.</div>
     <div id="error" class="error" hidden></div>
     <div class="row">
@@ -27,6 +38,17 @@
       <button id="btnRec" disabled>Record</button>
       <label class="check"><input type="checkbox" id="mirror" checked> Mirror camera</label>
     </div>
+    <div class="row viewbar">
+      <label>View <select id="layout"><option value="side">Side by side</option><option value="large">Output large, small insets</option><option value="only">Output only</option></select></label>
+      <button id="btnFull" type="button">Fullscreen</button>
+      <span class="insetPick" id="insetPick">Insets:
+        <label class="check"><input type="checkbox" id="insSrc" checked> what is sent</label>
+        <label class="check" title="The depth map the model used. Only engines that have one send it (SD-Turbo)."><input type="checkbox" id="insCtl"> depth map</label>
+        <label class="check"><input type="checkbox" id="insScene"> 3D scene</label>
+      </span>
+    </div>
+    <p class="hint" id="keysHint">Keys: <kbd>F</kbd> fullscreen · <kbd>L</kbd> next view · <kbd>I</kbd> insets · <kbd>H</kbd> picture only · <kbd>S</kbd> numbers over the picture · hold <kbd>V</kbd> to speak the scene · <kbd>Esc</kbd> back.
+      Insets show in the large view, in fullscreen and in picture only.</p>
   </section>
 
   <aside class="controls">
@@ -56,6 +78,9 @@
       <label>Input <select id="source"><option value="camera">Camera</option><option value="world">3D scene (three.js world)</option><option value="clip">Demo clip (no camera needed)</option><option value="file">Video file…</option></select></label>
       <label id="camRow">Camera <select id="camera"></select></label>
       <input type="file" id="file" accept="video/*" hidden>
+      <label id="blendRow">Blend 3D scene into the camera <output id="oBlend"></output><input id="blend" type="range" min="0" max="1" step="0.05" value="0"></label>
+      <label id="sceneRow">3D scene <select id="sceneSel"><option value="room">Room (does not follow sound)</option><option value="orbs">Orbs: bouncing spheres</option><option value="tunnel">Tunnel: rings flying past</option><option value="bars">Bars: a spectrum landscape</option><option value="ribbons">Ribbons on a bending path</option><option value="kaleido">Kaleido: an eight-fold wheel</option></select></label>
+      <p class="hint" id="blendHint">0 is the camera only, 1 is the scene only. With a blend the model works out depth from the mixed picture. A 3D scene by itself sends its exact depth.</p>
       <div class="row"><button id="btnStart" class="primary" disabled>Start</button><button id="btnStop" disabled>Stop</button></div>
     </fieldset>
 
@@ -63,6 +88,12 @@
       <legend>3. Look</legend>
       <label>Style <select id="style"></select></label>
       <label>Scene (what the camera sees) <textarea id="scene" rows="2">A person in a room, seen by a webcam.</textarea></label>
+      <div class="row"><button id="btnMic" type="button" aria-pressed="false" title="Your browser turns speech into text and may use an online service for it.">Speak</button>
+        <span class="hint" id="micKey">or hold <kbd>V</kbd> and talk</span></div>
+      <label class="line"><input id="voiceStyle" type="checkbox" checked> Saying "style anime" picks the style</label>
+      <p class="hint" id="voiceHint" aria-live="polite"></p>
+      <p class="hint" id="emphHint">Emphasis: plus signs after or before a word make it stronger, as in <code>a red++ sky</code>. Minus signs make it weaker: <code>fog-</code>.
+        Parentheses cover a phrase: <code>(heavy rain)++</code>. Only SD-Turbo weighs the words; the other models get the text without the marks.</p>
       <label>Strength <output id="oStrength"></output><input id="strength" type="range" min="0.2" max="0.95" step="0.05" value="0.6"></label>
       <p class="hint">How much noise is added to each camera frame. Around 0.5 keeps the scene; above 0.75 the model mostly invents.</p>
       <label>Steps per frame group <output id="oSteps"></output><input id="steps" type="range" min="1" max="12" step="1" value="4"></label>
@@ -72,8 +103,11 @@
       <div id="sdOnly" hidden>
         <label>Depth control <output id="oControl"></output><input id="control_scale" type="range" min="0" max="1.5" step="0.1" value="1"></label>
         <p class="hint">How strongly the estimated depth map fixes the layout. With it, Strength can go high without the scene moving.</p>
-        <label>Memory <select id="bank"><option value="anchor+prev">first frame + previous frame</option><option value="prev">previous frame</option><option value="anchor">first frame</option><option value="none">none (frame by frame)</option></select></label>
-        <p class="hint">Each frame also attends to features of earlier frames. This is what keeps the look from changing frame to frame.</p>
+        <label class="line"><input type="checkbox" id="memOn" checked> Memory (each frame also looks at earlier frames)</label>
+        <label>Frames it looks at <select id="bank"><option value="anchor+prev">first frame + previous frame</option><option value="prev">previous frame</option><option value="anchor">first frame</option></select></label>
+        <p class="hint">This is what keeps the look from changing frame to frame. Switch it off to see the difference.</p>
+        <label class="line"><input type="checkbox" id="noiseFixed" checked> Same noise every frame</label>
+        <p class="hint">Off, every frame starts from new noise and the picture flickers more. Both switches start a new keyframe.</p>
       </div>
       <details id="cosmosOnly">
         <summary>Keyframe and guidance</summary>
@@ -90,6 +124,31 @@
       </details>
       <div class="row"><button id="btnApply" disabled class="primary">Apply</button></div>
     </fieldset>
+
+    <fieldset id="soundSet">
+      <legend>4. Sound</legend>
+      <label>Listen to <select id="audioSrc"><option value="tab">Tab or system audio</option><option value="mic">Microphone</option><option value="file">Audio file…</option></select></label>
+      <label id="audioDevRow" hidden>Microphone <select id="audioDev"></select></label>
+      <input type="file" id="audioFile" accept="audio/*" hidden>
+      <audio id="audioEl" controls loop hidden></audio>
+      <div class="row"><button id="btnAudio" type="button" aria-pressed="false">Listen</button><button id="btnAudioFile" type="button" hidden>Choose file…</button></div>
+      <canvas id="meter" width="300" height="46" role="img" aria-label="Sound meter: loudness, bass, mid, high, beat and pitch"></canvas>
+      <p class="hint" id="audioHint" aria-live="polite"></p>
+      <p class="hint" id="audioHelp"></p>
+      <label>Preset <select id="preset"><option value="calm">Calm</option><option value="pulse">Pulse</option><option value="wild">Wild</option><option value="custom">Your own</option></select></label>
+      <div class="drive"><span>3D scene follows the sound</span><input type="range" id="aSceneAmt" min="0" max="1.5" step="0.05" value="1" aria-label="How much the 3D scene follows the sound"></div>
+      <div class="drive" id="aStrengthRow"><label><input type="checkbox" id="aStrength"> Strength follows loudness</label><input type="range" id="aStrengthAmt" min="0" max="1" step="0.05" value="0.5" aria-label="How much"></div>
+      <div class="drive sdMod"><label><input type="checkbox" id="aControl"> Depth control follows bass</label><input type="range" id="aControlAmt" min="0" max="1" step="0.05" value="0.5" aria-label="How much"></div>
+      <div class="drive sdMod"><label><input type="checkbox" id="aMix"> Blend toward a second prompt</label><input type="range" id="aMixAmt" min="0" max="1" step="0.05" value="0.6" aria-label="How much"></div>
+      <div class="sdMod">
+        <label>Second prompt <input type="text" id="promptB" maxlength="600" placeholder="a storm of fire and embers" autocomplete="off"></label>
+        <label>Blend on <select id="aMixOn"><option value="loud">loud passages</option><option value="beat">beats</option></select></label>
+      </div>
+      <label class="line sdMod"><input type="checkbox" id="aColour"> Pitch names the colour (adds words such as "vivid red++ lighting")</label>
+      <div class="drive"><label><input type="checkbox" id="aFx"> Camera picture: tint from pitch, zoom on beats</label><input type="range" id="aFxAmt" min="0" max="1" step="0.05" value="0.5" aria-label="How much"></div>
+      <div class="drive"><label><input type="checkbox" id="aKey"> New keyframe on every Nth beat</label><select id="aKeyN" aria-label="N"><option>4</option><option>8</option><option selected>16</option><option>32</option></select></div>
+      <p class="hint">The sliders say how much. All of this acts only while a source runs. The sound is analysed in this page and is never sent; the server only gets the numbers above. One octave of pitch is once round the colour wheel. Tested with generated sound only, not with real music.</p>
+    </fieldset>
   </aside>
 </main>
 <video id="video" playsinline muted hidden></video>
@@ -102,7 +161,7 @@ const S = { ws: null, connected: false, running: false, stream: null, timer: nul
   inflight: [], per: 4, need: 4, skipped: 0, gen: 0, retries: 0, retryTimer: null, wantOpen: false, noRetry: false, pending: null, target: null,
   lastAck: 0, lastShown: 0, lastPing: 0, link: null, hiddenSince: 0, decode: Promise.resolve(), engineErr: false };
 const SLIDERS = [['strength', 'oStrength'], ['steps', 'oSteps'], ['chunk', 'oChunk'], ['key_steps', 'oKeySteps'],
-  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback'], ['control_scale', 'oControl']];
+  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback'], ['control_scale', 'oControl'], ['blend', 'oBlend']];
 SLIDERS.forEach(([i, o]) => { const f = () => { $(o).textContent = $(i).value; }; $(i).addEventListener('input', f); f(); });
 
 function say(msg) { $('stats').textContent = msg; }
@@ -253,7 +312,11 @@ function onText(m) {
     $('steps').max = sd || nano ? 4 : 12;
     if (m.info.sizes) { $('size').innerHTML = ''; m.info.sizes.forEach(z => { const o = document.createElement('option'); o.value = z; o.textContent = z.replace('x', ' × '); $('size').appendChild(o); }); }
     showConfig(m.info.config);
+    /* Only SD-Turbo acts on these; the Cosmos engines take the message and use the strength only. */
+    document.querySelectorAll('.sdMod').forEach(e => { e.hidden = !sd; }); $('aStrengthRow').hidden = nano;       // Cosmos follows the strength; Nano has none
+    A.sent = {}; A.cleared = false; V.preview = null;      // a new connection: the server may hold anything, so say it all again
     ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = false);
+    syncPreview();
     if (resumed) {                                   // the source kept running through a reconnect: pick the stream up again
       S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs })); S.ws.send(JSON.stringify({ type: 'reset' }));
       S.inflight.length = 0; S.queue.length = 0; say('Reconnected.');
@@ -275,8 +338,13 @@ function onText(m) {
 function showConfig(c) {
   ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback', 'control_scale'].forEach(k => { if (k in c) { $(k).value = c[k]; } });
   SLIDERS.forEach(([i, o]) => { $(o).textContent = $(i).value; });
-  ['cache', 'noise', 'style', 'bank'].forEach(k => { if (c[k]) $(k).value = c[k]; });
-  if (c.scene) $('scene').value = c.scene;
+  ['cache', 'noise', 'style'].forEach(k => { if (c[k]) $(k).value = c[k]; });
+  /* The memory checkbox is bank "none". The select keeps which frames to look at for when it is switched on again. */
+  if (c.bank) { $('memOn').checked = c.bank !== 'none'; if (c.bank !== 'none') $('bank').value = c.bank; }
+  if (c.noise) $('noiseFixed').checked = c.noise === 'fixed';
+  /* Every config message is answered with the whole config, also the one that only switches the depth preview.
+     Scene text that is being typed or was not applied yet must survive that. */
+  if (c.scene && !S.sceneDirty && document.activeElement !== $('scene')) $('scene').value = c.scene;
   const size = `${c.width}x${c.height}`;
   if (![...$('size').options].some(o => o.value === size)) { const o = document.createElement('option'); o.value = o.textContent = size; $('size').appendChild(o); }
   $('size').value = size;
@@ -286,10 +354,12 @@ function showConfig(c) {
 function applyConfig() {
   if (!S.connected) return;
   const [w, h] = $('size').value.split('x').map(Number);
-  const m = { type: 'config', width: w, height: h, style: $('style').value, scene: $('scene').value, cache: $('cache').value, noise: $('noise').value };
+  const sd = S.info && S.info.engine === 'sd';
+  const m = { type: 'config', width: w, height: h, style: $('style').value, scene: $('scene').value, cache: $('cache').value,
+    noise: sd ? ($('noiseFixed').checked ? 'fixed' : 'fresh') : $('noise').value };
   ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback', 'control_scale'].forEach(k => { m[k] = Number($(k).value); });
-  m.bank = $('bank').value;
-  S.ws.send(JSON.stringify(m)); S.queue.length = 0; S.inflight.length = 0; S.lat.length = 0;
+  m.bank = $('memOn').checked ? $('bank').value : 'none';
+  S.ws.send(JSON.stringify(m)); S.queue.length = 0; S.inflight.length = 0; S.lat.length = 0; S.sceneDirty = false;
 }
 
 /* ---- output: frames arrive in bursts (4 per frame group); play them out evenly over the gap between bursts ---- */
@@ -298,6 +368,7 @@ async function handleFrame(buf) {
   const dv = new DataView(buf), n = dv.getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
   const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 4 + n)], { type: 'image/jpeg' }));
+  if (head.kind === 'control') { showInset('iCtl', bmp); V.gotControl = true; bmp.close(); return; }   // the depth map the model used: a preview, not an output frame
   if (head.i === 0) {
     const now = performance.now();
     /* Flow control: everything captured up to head.t has been used or dropped by the server. */
@@ -354,11 +425,7 @@ async function startSource() {
     } else if (src === 'world') {
       /* A stable 3D world drives the model: the engine keeps objects and geometry consistent, the model restyles.
          The SD-Turbo engine also gets the scene's exact depth, sent beside the colour image. */
-      if (!S.world) {
-        const { createWorld } = await import('./world.js');
-        S.worldCanvas = document.createElement('canvas'); S.worldCanvas.width = 640; S.worldCanvas.height = 384;
-        S.world = createWorld(S.worldCanvas, { width: 640, height: 384 }); S.sendCanvas = document.createElement('canvas');
-      }
+      await ensureWorld();
       S.worldT0 = performance.now(); v.srcObject = null; v.removeAttribute('src');
     } else if (src === 'clip') { v.srcObject = null; v.src = 'media/demo_input.mp4'; v.loop = true;
     } else {
@@ -366,7 +433,9 @@ async function startSource() {
       v.srcObject = null; v.src = URL.createObjectURL(f); v.loop = true;
     }
     if (src !== 'world') await v.play();
-  } catch (e) { fail(src === 'camera' ? 'The camera did not start: ' + e.message + '. Allow camera access for this page, or use the demo clip.' : 'The video did not start: ' + e.message); return; }
+  } catch (e) { fail(src === 'camera' ? 'The camera did not start: ' + e.message + '. Allow camera access for this page, or use the demo clip.' : (src === 'world' ? 'The 3D scene did not start: ' : 'The video did not start: ') + e.message); return; }
+  if (src !== 'world' && Number($('blend').value) > 0) ensureWorld().catch(e => fail('The 3D scene did not start: ' + e.message));
+  $('inName').textContent = src === 'camera' ? 'Camera' : src === 'world' ? '3D scene' : 'Video';
   S.running = true; $('btnStop').disabled = false; $('btnSnap').disabled = false; $('btnRec').disabled = false;
   S.useWorld = src === 'world';
   S.sbs = S.useWorld && S.info && (S.info.engine === 'sd' || S.info.engine.startsWith('nano'));
@@ -375,6 +444,7 @@ async function startSource() {
   }
   S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0;
   S.lastAck = Date.now(); S.lastShown = 0; S.hiddenSince = 0; $('outStat').textContent = 'waiting for the first frame…';
+  updateView();
   capture();
 }
 
@@ -386,13 +456,17 @@ function capture() {
     if (Date.now() - S.hiddenSince > 5000 && S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.inflight.length = 0; S.queue.length = 0; S.lastAck = Date.now(); }
     S.hiddenSince = 0;
   }
-  const v = $('video'), c = $('cin'), g = c.getContext('2d');
+  const v = $('video'), c = $('cin'), g = c.getContext('2d'), began = performance.now();
   if ((S.useWorld || v.videoWidth) && S.connected) {
     let sendFrom = c;
+    /* What is sent is put together here. A 3D scene by itself goes out as colour | depth (the scene knows its exact
+       depth). A camera or video with a scene blended in goes out as colour only, and the engine estimates depth. */
+    const blend = S.useWorld ? 0 : Number($('blend').value), scene = S.world && (S.useWorld || blend > 0), a = A.s;
+    const tw = (performance.now() - S.worldT0) / 1000, wc = S.worldCanvas;
+    const cover = (ctx, x0, W, H) => { const k = Math.max(W / wc.width, H / wc.height); ctx.drawImage(wc, x0 + (W - wc.width * k) / 2, (H - wc.height * k) / 2, wc.width * k, wc.height * k); };
+    if (scene) feedWorld();
     if (S.useWorld) {
-      const tw = (performance.now() - S.worldT0) / 1000, wc = S.worldCanvas;
-      const cover = (ctx, x0, W, H) => { const k = Math.max(W / wc.width, H / wc.height); ctx.drawImage(wc, x0 + (W - wc.width * k) / 2, (H - wc.height * k) / 2, wc.width * k, wc.height * k); };
-      S.world.depth = false; S.world.render(tw); g.clearRect(0, 0, c.width, c.height); cover(g, 0, c.width, c.height);
+      S.world.depth = false; S.world.render(tw); g.clearRect(0, 0, c.width, c.height); cover(g, 0, c.width, c.height); showInset('iScene', wc);
       if (S.sbs) {                                   // colour | depth side by side
         const sc = S.sendCanvas; sc.width = c.width * 2; sc.height = c.height; const sg = sc.getContext('2d');
         sg.drawImage(c, 0, 0); S.world.depth = true; S.world.render(tw);
@@ -400,11 +474,21 @@ function capture() {
         sendFrom = sc;
       }
     } else {
-      const s = Math.max(c.width / v.videoWidth, c.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+      const fx = A.on && $('aFx').checked ? Number($('aFxAmt').value) : 0;
+      const s = Math.max(c.width / v.videoWidth, c.height / v.videoHeight) * (1 + 0.1 * fx * a.beat), w = v.videoWidth * s, h = v.videoHeight * s;
       g.save();
       if ($('mirror').checked && $('source').value === 'camera') { g.translate(c.width, 0); g.scale(-1, 1); }
       g.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); g.restore();
+      if (fx > 0 && a.pitchHz) {                     // the heard note's colour over the picture; brightness stays the camera's
+        g.save(); g.globalCompositeOperation = 'color'; g.globalAlpha = Math.min(0.7, fx * (0.25 + 0.45 * a.level));
+        g.fillStyle = `hsl(${a.hue.toFixed(0)} 90% 50%)`; g.fillRect(0, 0, c.width, c.height); g.restore();
+      }
+      if (scene) {
+        S.world.depth = false; S.world.render(tw); showInset('iScene', wc);
+        g.globalAlpha = blend; cover(g, 0, c.width, c.height); g.globalAlpha = 1;
+      }
     }
+    showInset('iSrc', c);
     const t = Date.now();
     /* Send only while the link keeps up: at most two passes' worth of frames unanswered (the server says how many
        frames a pass takes), and little waiting in the socket. If nothing has come back for a long while, forget the
@@ -424,7 +508,10 @@ function capture() {
     } else { S.skipped++; }
     $('inStat').textContent = `${S.captureFps.toFixed(0)} fps`;
   }
-  S.timer = setTimeout(capture, 1000 / S.captureFps);
+  /* Drawing a 3D scene takes a few milliseconds: they come off the wait, so the rate stays what was asked for. A third
+     of the wait always stays, so a slow machine still has time to show the frames that come back. */
+  const every = 1000 / S.captureFps;
+  S.timer = setTimeout(capture, Math.max(every / 3, every - (performance.now() - began)));
 }
 
 function stopSource() {
@@ -432,6 +519,7 @@ function stopSource() {
   if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
   const v = $('video'); v.pause();
   $('btnStop').disabled = true;
+  updateView();
 }
 
 /* ---- snapshot and recording of the output pane ---- */
@@ -464,13 +552,368 @@ setInterval(() => {
 $('btnStart').onclick = startSource;
 $('btnStop').onclick = stopSource;
 $('btnApply').onclick = applyConfig;
-$('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; S.lastAck = Date.now(); } };
+$('scene').addEventListener('input', () => { S.sceneDirty = true; });
+function newKeyframe() { if (S.connected && S.ws && S.ws.readyState === 1) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; S.lastAck = Date.now(); } }
+$('btnKey').onclick = newKeyframe;
 $('btnSnap').onclick = snapshot; $('btnRec').onclick = record;
-$('source').onchange = () => { $('camRow').hidden = $('source').value !== 'camera'; if ($('source').value === 'file') $('file').click(); };
-$('camRow').hidden = $('source').value !== 'camera';
+function sourceRows() {
+  const src = $('source').value;
+  $('camRow').hidden = src !== 'camera'; $('blendRow').hidden = $('blendHint').hidden = src === 'world';
+  $('blendRow').firstChild.textContent = src === 'camera' ? 'Blend 3D scene into the camera ' : 'Blend 3D scene into the video ';
+}
+$('source').onchange = () => { sourceRows(); if ($('source').value === 'file') $('file').click(); };
+sourceRows();
 $('file').onchange = () => { if (S.connected) startSource(); };
-['style', 'size', 'bank'].forEach(id => $(id).addEventListener('change', applyConfig));
+['style', 'size', 'bank', 'memOn', 'noiseFixed'].forEach(id => $(id).addEventListener('change', applyConfig));
 ['strength', 'steps', 'chunk', 'control_scale'].forEach(id => $(id).addEventListener('change', applyConfig));
+
+/* ---- the 3D scene: a source by itself, or blended into the camera ---- */
+function ensureWorld() {
+  if (!S.worldP) {
+    S.worldP = import('./world.js').then(({ createWorld }) => {
+      S.worldCanvas = document.createElement('canvas'); S.worldCanvas.width = 640; S.worldCanvas.height = 384;
+      const w = createWorld(S.worldCanvas, { width: 640, height: 384 }); S.sendCanvas = document.createElement('canvas');
+      w.setScene($('sceneSel').value); S.worldT0 = S.worldT0 || performance.now(); S.world = w; updateView();
+      return w;
+    });
+    S.worldP.catch(() => { S.worldP = null; });      // a failed start can be tried again
+  }
+  return S.worldP;
+}
+const sceneInUse = () => !!S.world && S.running && (S.useWorld || Number($('blend').value) > 0);
+/* The scene gets the sound's numbers, scaled by its slider. With the sound off it gets zeros and moves by itself. */
+function feedWorld() {
+  const w = S.world.audio, a = A.s, k = A.on ? Number($('aSceneAmt').value) : 0;
+  w.level = k * a.level; w.bass = k * a.bass; w.mid = k * a.mid; w.treble = k * a.treble; w.beat = k * a.beat;
+  w.beatCount = a.beatCount; w.hue = a.hue; w.pitchConfidence = A.on ? a.pitchConfidence : 0;
+  if (k > 0 && a.spectrum) { for (let i = 0; i < A.spec.length; i++) A.spec[i] = Math.min(1, k * a.spectrum[i]); w.spectrum = A.spec; } else w.spectrum = null;
+}
+$('sceneSel').onchange = () => { if (S.world) { S.world.setScene($('sceneSel').value); if (sceneInUse()) newKeyframe(); } };
+$('blend').addEventListener('input', () => {
+  if (Number($('blend').value) > 0 && $('source').value !== 'world') ensureWorld().catch(e => fail('The 3D scene did not start: ' + e.message));
+  updateView();
+});
+
+/* ---- views: side by side, output large with insets, output only; fullscreen and picture only ---- */
+const V = { layout: 'side', insets: true, bare: false, stats: false, preview: null, cursorTimer: null, gotControl: false };
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+function updateView() {
+  const st = $('stage'), bare = V.bare || fsEl() === st;
+  st.dataset.layout = V.layout; $('layout').value = V.layout;
+  st.classList.toggle('bare', bare); st.classList.toggle('showstats', V.stats);
+  const show = V.insets && (V.layout === 'large' || (bare && V.layout !== 'only'));
+  $('insets').hidden = !show; $('insetPick').classList.toggle('dim', !show);
+  $('fInsSrc').hidden = !$('insSrc').checked; $('fInsCtl').hidden = !$('insCtl').checked;
+  $('fInsScene').hidden = !($('insScene').checked && sceneInUse());
+  $('btnFull').textContent = fsEl() ? 'Leave fullscreen' : 'Fullscreen';
+  if (!bare) { clearTimeout(V.cursorTimer); st.classList.remove('nocursor'); }
+  syncPreview();
+}
+/* The depth map costs the server a JPEG per pass, so it is asked for only while its inset is on screen. A server that
+   does not know "preview" ignores the key; the inset then stays on its placeholder. */
+function syncPreview() {
+  const want = !$('insets').hidden && $('insCtl').checked && S.running ? 'control' : 'none';
+  if (want === V.preview || !S.connected || !S.ws || S.ws.readyState !== 1) return;
+  V.preview = want; S.ws.send(JSON.stringify({ type: 'config', preview: want }));
+  if (want === 'control') {
+    V.gotControl = false; const c = $('iCtl'), g = c.getContext('2d');
+    g.fillStyle = '#1e2228'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#9aa3ad'; g.font = '13px sans-serif'; g.textAlign = 'center';
+    g.fillText('no depth map from', c.width / 2, c.height / 2 + 2); g.fillText('the server yet', c.width / 2, c.height / 2 + 20);
+  }
+}
+function showInset(id, src) {
+  const cv = $(id); if ($('insets').hidden || cv.parentElement.hidden) return;
+  const h = Math.max(1, Math.round(cv.width * src.height / src.width)); if (cv.height !== h) cv.height = h;
+  cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+}
+function setLayout(name) { V.layout = name; updateView(); }
+function toggleInsets() {
+  const bare = $('stage').classList.contains('bare');
+  V.insets = !V.insets || $('insets').hidden;                   // not on screen now: I shows them
+  if (V.insets && (V.layout === 'only' || (V.layout === 'side' && !bare))) V.layout = 'large';
+  updateView();
+}
+function toggleFull() {
+  const st = $('stage'), ask = st.requestFullscreen || st.webkitRequestFullscreen;
+  if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  if (!ask) { fail('This browser has no fullscreen for a part of a page. H shows the picture only.'); return; }
+  try { const p = ask.call(st); if (p && p.catch) p.catch(e => fail('Fullscreen did not start: ' + e.message)); } catch (e) { fail('Fullscreen did not start: ' + e.message); }
+}
+function toggleBare() { if (fsEl()) { toggleFull(); V.bare = false; } else V.bare = !V.bare; updateView(); wakeCursor(); }
+/* In fullscreen and picture only the pointer and the Back button go away after 2 s without the mouse moving. */
+function wakeCursor() {
+  const st = $('stage'); st.classList.remove('nocursor'); clearTimeout(V.cursorTimer);
+  if (st.classList.contains('bare')) V.cursorTimer = setTimeout(() => st.classList.add('nocursor'), 2000);
+}
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => { updateView(); wakeCursor(); }));
+$('stage').addEventListener('mousemove', wakeCursor);
+$('layout').onchange = () => { setLayout($('layout').value); $('layout').blur(); };      // blur: the keys work again at once
+$('btnFull').onclick = toggleFull;
+$('btnBack').onclick = () => { if (fsEl()) toggleFull(); V.bare = false; updateView(); };
+['insSrc', 'insCtl', 'insScene'].forEach(id => { $(id).onchange = () => { if ($(id).checked && $('insets').hidden) { V.insets = false; toggleInsets(); } else updateView(); }; });
+updateView();
+
+/* Keys act only when nobody is typing: in a text box, a select or with Ctrl, Alt or Cmd held they are left alone. */
+function typingIn(el) {
+  if (!el || !el.tagName) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'file', 'color', 'submit', 'reset'].includes(el.type);
+}
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (typingIn(e.target) || typingIn(document.activeElement)) return;
+  const k = (e.key || '').toLowerCase();
+  if (k === 'f') toggleFull();
+  else if (k === 'l') setLayout({ side: 'large', large: 'only', only: 'side' }[V.layout]);
+  else if (k === 'i') toggleInsets();
+  else if (k === 'h') toggleBare();
+  else if (k === 's') { V.stats = !V.stats; updateView(); }
+  else if (k === 'escape' && V.bare) { V.bare = false; updateView(); }     // the browser itself leaves fullscreen on Escape
+  else return;
+  e.preventDefault();
+});
+
+/* ---- sound: listen, show a meter, and let the numbers drive the scene and the model ---- */
+const QUIET = { level: 0, bass: 0, mid: 0, treble: 0, beat: 0, beatCount: 0, bpm: 0, hue: 0, pitchHz: 0, pitchConfidence: 0, note: '', spectrum: null };
+const A = { on: false, an: null, s: QUIET, sent: {}, cleared: true, hueBin: -1, hueAt: 0, beatSeen: 0, spec: new Float32Array(16), mods: 0 };
+const HUE_WORDS = ['red', 'orange', 'yellow', 'lime green', 'green', 'turquoise', 'cyan', 'sky blue', 'blue', 'violet', 'magenta', 'pink'];   // every 30 degrees
+const AUDIO_HELP = {
+  tab: 'The browser asks what to share. In Chrome on a Mac, pick a tab and switch on "Also share tab audio": only that tab is heard. For the sound of the whole Mac (the Spotify app), install a loopback device such as BlackHole, choose Microphone here and pick it there.',
+  mic: 'Echo cancelling, noise suppression and automatic gain are switched off, so music stays music. A loopback device such as BlackHole shows up in this list too.',
+  file: 'The file plays through this page, so you hear it too. Listen plays the last file again; Choose file… takes another.',
+};
+const audioMod = import('./audio.js').catch(() => null);        // loaded early: after a click there is little time to ask for sound
+function audioSay(text, bad) { const h = $('audioHint'); h.textContent = text; h.classList.toggle('bad', !!bad); }
+async function listAudioDevs() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+    const sel = $('audioDev'), keep = sel.value; sel.innerHTML = '';
+    devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Microphone ${i + 1}`; sel.appendChild(o); });
+    if (keep) sel.value = keep;
+  } catch (e) { /* no devices API */ }
+}
+function audioRows() { const k = $('audioSrc').value; $('audioDevRow').hidden = k !== 'mic'; $('audioHelp').textContent = AUDIO_HELP[k]; if (k !== 'file') $('audioEl').hidden = true; $('btnAudioFile').hidden = k !== 'file'; }
+async function audioStart() {
+  const kind = $('audioSrc').value, el = $('audioEl');
+  if (kind === 'file' && !el.getAttribute('src')) { $('audioFile').click(); return; }
+  $('btnAudio').disabled = true;                    // no second Listen while the browser still asks about the first
+  try {
+    const m = await audioMod; if (!m) throw new Error('audio.js did not load');
+    if (!A.an) A.an = m.createAudio();              // checked after the wait: two starts must share one listener
+    const st = await A.an.start(kind, { deviceId: $('audioDev').value, element: el, onended: () => { if (A.on) { audioStop(); audioSay('The shared sound ended.'); } } });
+    if (!st) return;                                // overtaken by a stop or a newer start, which owns the button now
+    if (kind === 'file') { el.hidden = false; await el.play(); }
+  } catch (e) {
+    audioStop();
+    audioSay(e.message === 'NOAUDIO' ? 'No sound came with that share. Share a tab and switch on "Also share tab audio".'
+      : e.name === 'NotAllowedError' ? 'The browser did not allow it. Allow the microphone or the share for this page and try again.'
+      : 'The sound did not start: ' + e.message, true);
+    return;
+  }
+  A.on = true; A.s = A.an.state; A.hueBin = -1; A.beatSeen = A.s.beatCount;
+  $('btnAudio').textContent = 'Stop listening'; $('btnAudio').setAttribute('aria-pressed', 'true'); audioSay('Listening. Nothing is recorded or sent.');
+  $('btnAudio').disabled = false;
+  if (kind === 'mic') listAudioDevs();
+  cancelAnimationFrame(A.raf); A.raf = requestAnimationFrame(audioLoop);     // one loop only, also after a change of microphone
+}
+function audioStop() {
+  A.on = false; if (A.an) A.an.stop(); A.s = QUIET; $('audioEl').pause(); $('btnAudio').disabled = false;
+  $('btnAudio').textContent = 'Listen'; $('btnAudio').setAttribute('aria-pressed', 'false'); audioSay(''); drawMeter(QUIET);
+}
+function audioLoop() {
+  if (!A.on) return;
+  const a = A.s = A.an.update(), now = performance.now();
+  /* The colour word changes only when the hue is well inside another word's range (6 degrees past the border) and
+     at most twice a second: each new word costs the server a text encoding and visibly turns the picture. */
+  if (a.pitchHz && a.pitchConfidence > 0.5) {
+    const off = Math.abs(((a.hue - A.hueBin * 30 + 540) % 360) - 180);
+    if (A.hueBin < 0 || (off > 21 && now - A.hueAt > 500)) { A.hueBin = Math.round(a.hue / 30) % 12; A.hueAt = now; }
+  }
+  if (a.beatCount !== A.beatSeen) {
+    A.beatSeen = a.beatCount;
+    if ($('aKey').checked && S.running && a.beatCount % Number($('aKeyN').value) === 0) newKeyframe();
+  }
+  drawMeter(a);
+  A.raf = requestAnimationFrame(audioLoop);
+}
+function drawMeter(a) {
+  const c = $('meter'), g = c.getContext('2d'), H = c.height; g.clearRect(0, 0, c.width, H);
+  g.font = '10px sans-serif'; g.textAlign = 'left';
+  [['loud', a.level], ['bass', a.bass], ['mid', a.mid], ['high', a.treble]].forEach(([name, v], i) => {
+    const x = 8 + i * 34; g.fillStyle = '#2a2f37'; g.fillRect(x, 4, 24, 26);
+    g.fillStyle = '#7bd88f'; g.fillRect(x, 4 + 26 * (1 - v), 24, 26 * v); g.fillStyle = '#9aa3ad'; g.fillText(name, x, H - 4);
+  });
+  g.beginPath(); g.arc(166, 17, 4 + 8 * a.beat, 0, 7); g.fillStyle = `rgba(242,176,90,${(0.25 + 0.75 * a.beat).toFixed(2)})`; g.fill();
+  g.fillStyle = '#9aa3ad'; g.fillText(a.bpm ? a.bpm + ' bpm' : 'beat', 150, H - 4);
+  g.fillStyle = a.pitchHz ? `hsl(${a.hue.toFixed(0)} 90% ${(22 + 30 * a.pitchConfidence).toFixed(0)}%)` : '#2a2f37'; g.fillRect(206, 4, 86, 26);
+  g.fillStyle = '#9aa3ad'; g.fillText(a.pitchHz ? `${a.note} · ${Math.round(a.pitchHz)} Hz` : 'pitch', 206, H - 4);
+}
+$('btnAudio').onclick = () => { if (A.on) audioStop(); else audioStart(); };
+$('audioSrc').onchange = () => { audioStop(); audioRows(); if ($('audioSrc').value === 'mic') listAudioDevs(); if ($('audioSrc').value === 'file') $('audioFile').click(); };
+$('btnAudioFile').onclick = () => $('audioFile').click();
+$('audioDev').onchange = () => { if (A.on) audioStart(); };
+$('audioFile').onchange = () => {
+  const f = $('audioFile').files[0], old = $('audioEl').getAttribute('src'); if (!f) return;
+  $('audioEl').src = URL.createObjectURL(f); if (old) URL.revokeObjectURL(old);
+  $('audioFile').value = '';                        // so the same file can be chosen again
+  audioStart();
+};
+audioRows(); drawMeter(QUIET);
+
+/* Live changes for the model's next pass: {"type":"mod"}. Sent at most 13 times a second (the server allows 15) and only while a source
+   runs. Only values that changed are sent: the server keeps the others. A server that does not know "mod" ignores it. */
+const clampTo = (v, a, b) => Math.min(b, Math.max(a, v));
+function modWanted() {
+  const a = A.s, m = {}, amt = id => Number($(id).value), on = id => $(id).checked && !$(id).closest('[hidden]');
+  if (on('aStrength')) m.strength = Number(clampTo(Number($('strength').value) + 0.4 * amt('aStrengthAmt') * (a.level - 0.5), 0.05, 1).toFixed(2));
+  if (on('aControl')) m.control_scale = Number(clampTo(Number($('control_scale').value) + 0.8 * amt('aControlAmt') * (a.bass - 0.5), 0, 2).toFixed(2));
+  const b = $('promptB').value.trim().slice(0, 600);
+  if (on('aMix') && b) {
+    m.prompt_b = b;
+    m.mix = Number((amt('aMixAmt') * ($('aMixOn').value === 'beat' ? a.beat : clampTo((a.level - 0.45) / 0.4, 0, 1))).toFixed(2));
+  }
+  if (on('aColour') && A.hueBin >= 0) { const w = HUE_WORDS[A.hueBin]; m.suffix = `vivid ${w.includes(' ') ? '(' + w + ')' : w}++ lighting`; }
+  return m;
+}
+function modTick() {
+  const open = S.connected && S.ws && S.ws.readyState === 1;
+  const m = A.on && S.running && open && !document.hidden ? modWanted() : {};
+  /* The protocol can only clear everything at once. So when a switch goes off, or the sound or the source stops:
+     clear, and send what is still wanted on the next tick. */
+  if (Object.keys(A.sent).some(k => !(k in m))) {
+    if (open) { S.ws.send(JSON.stringify({ type: 'mod', clear: true })); A.mods++; }
+    A.sent = {}; A.cleared = true; return;
+  }
+  if (!open) return;
+  const out = {}; let n = 0;
+  for (const k in m) if (A.sent[k] !== m[k]) { out[k] = m[k]; n++; }
+  if (n) { S.ws.send(JSON.stringify({ type: 'mod', ...out })); Object.assign(A.sent, out); A.cleared = false; A.mods++; }
+}
+setInterval(modTick, 75);
+
+const PRESETS = {
+  calm:  { aSceneAmt: 0.6, aStrength: false, aStrengthAmt: 0.3, aControl: false, aControlAmt: 0.3, aMix: false, aMixAmt: 0.4, aMixOn: 'loud', aColour: true, aFx: false, aFxAmt: 0.3, aKey: false, aKeyN: '16' },
+  pulse: { aSceneAmt: 1, aStrength: true, aStrengthAmt: 0.5, aControl: true, aControlAmt: 0.5, aMix: true, aMixAmt: 0.6, aMixOn: 'beat', aColour: true, aFx: true, aFxAmt: 0.5, aKey: false, aKeyN: '16' },
+  wild:  { aSceneAmt: 1.5, aStrength: true, aStrengthAmt: 1, aControl: true, aControlAmt: 1, aMix: true, aMixAmt: 1, aMixOn: 'beat', aColour: true, aFx: true, aFxAmt: 1, aKey: true, aKeyN: '32' },
+};
+function setPreset(name) { const p = PRESETS[name]; if (!p) return; for (const id in p) { if (typeof p[id] === 'boolean') $(id).checked = p[id]; else $(id).value = p[id]; } }
+$('preset').onchange = () => setPreset($('preset').value);
+Object.keys(PRESETS.calm).forEach(id => $(id).addEventListener('change', () => { $('preset').value = 'custom'; }));
+setPreset('calm');
+
+/* ---- voice: speak the scene. The browser's own speech recognition turns the words into text; in Chrome that goes
+   through Google's service and needs the internet. Tested with a stand-in recogniser only, not a real microphone. ---- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+const secure = () => window.isSecureContext;
+const HEAR_MS = 8000;                   // some browsers never answer at all (no microphone, a permission prompt left open)
+const SPEECH_ERRORS = {
+  'not-allowed': 'The microphone is blocked for this page.',
+  'service-not-allowed': 'Speech recognition is not allowed in this browser.',
+  'audio-capture': 'No microphone was found.',
+  'no-speech': 'Heard nothing. Press Speak and try again.',
+  'network': 'Speech recognition could not reach its service.',
+  'language-not-supported': 'Speech recognition does not know this language.',
+};
+const NO_VOICE = 'Voice input needs Chrome, Edge or Safari. Type the scene instead.';
+const NO_SECURE = 'The microphone only works on https or on this computer (http://127.0.0.1 or localhost).';
+let rec = null, listening = false, hold = null, ptt = false, hearTimer = null, voiceTimer = null;
+function voiceSay(text, stay, bad) {
+  const h = $('voiceHint'); h.textContent = text; h.classList.toggle('bad', !!bad); clearTimeout(voiceTimer);
+  if (!stay) voiceTimer = setTimeout(() => { h.textContent = ''; }, 6000);
+}
+function micPaint() { $('btnMic').setAttribute('aria-pressed', listening ? 'true' : 'false'); $('btnMic').textContent = listening ? 'Listening… (click to cancel)' : 'Speak'; }
+function voiceReady() {
+  if (!secure()) { voiceSay(NO_SECURE, true, true); return false; }
+  if (!SR) { voiceSay(NO_VOICE, true, true); return false; }
+  return true;
+}
+/* The words are final: use them. "style anime" picks a style the server listed; anything else replaces the scene.
+   Words still arriving are only shown, not applied: every apply makes the server encode the text again. */
+function heardFinal(said) {
+  const text = said.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');       // Chrome adds a full stop
+  if (!text) return;
+  const m = $('voiceStyle').checked && /^style[\s,:]+(.+)$/i.exec(text);
+  if (m) {
+    const key = z => z.toLowerCase().replace(/colour/g, 'color').replace(/[^a-z]/g, '');
+    const words = m[1].split(' '), names = [...$('style').options].map(o => o.value);
+    if (!names.length) { voiceSay('Connect first: the server lists the styles.', false, true); return; }
+    let hit = '', used = 0;
+    for (let n = words.length; n > 0 && !hit; n--) { hit = names.find(z => key(z) === key(words.slice(0, n).join(''))) || ''; used = n; }
+    if (!hit) { hit = names.find(z => key(m[1]).startsWith(key(z))) || ''; used = hit ? 1 : 0; }      // "oil painting" finds oil
+    if (!hit) { voiceSay(`No style called "${m[1]}". Styles: ${names.join(', ')}.`, false, true); return; }
+    $('style').value = hit;
+    const rest = words.slice(used).join(' ').replace(/^(painting|style|look)\b[\s,]*/i, '').trim();
+    if (rest) $('scene').value = rest.slice(0, 600);
+  } else $('scene').value = text.slice(0, 600);
+  applyConfig();
+  voiceSay(S.connected ? `Heard: "${text}"` : "Not connected. The words are in Scene, but connecting replaces Scene with the server's.", false, !S.connected);
+}
+function startListening(held) {
+  if (!voiceReady()) return;
+  if (listening) stopListening();
+  let heard = '', interim = '', sent = false, failed = false, mine;
+  try { mine = rec = new SR(); } catch (e) { rec = null; voiceSay('Speech recognition did not start.', false, true); return; }
+  rec.lang = 'en-US';                   // prompts are English for the text encoder, whatever language the browser is set to
+  rec.interimResults = true; rec.continuous = !!held; rec.maxAlternatives = 1;
+  const words = () => (heard + interim).replace(/\s+/g, ' ').trim();
+  const finish = () => {
+    if (sent) return; sent = true;
+    if (words()) heardFinal(words()); else if (!failed) voiceSay(held ? 'Heard nothing. Hold V while you speak, then let go.' : 'Heard nothing. Press Speak and try again.', false, true);
+  };
+  const session = held ? { released: false, ended: false, cancelled: false, finish } : null;
+  hold = session;
+  const wait = () => {
+    clearTimeout(hearTimer);
+    if (!held) hearTimer = setTimeout(() => { if (rec !== mine) return; failed = true; rec = null; listening = false; micPaint(); try { mine.abort(); } catch (e) {} voiceSay('Heard nothing. Press Speak and try again.', false, true); }, HEAR_MS);
+  };
+  mine.onresult = e => {
+    if (rec !== mine) return;           // a late answer from an earlier listen
+    wait();
+    let gotFinal = false; interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const said = e.results[i][0] ? e.results[i][0].transcript : '';
+      if (e.results[i].isFinal) { heard += said; gotFinal = true; } else interim += said;
+    }
+    voiceSay(words() + ' …', true);
+    if (!held && gotFinal && heard.trim() && !sent) { try { mine.stop(); } catch (err) {} finish(); }
+  };
+  mine.onerror = e => { if (rec !== mine || e.error === 'aborted') return; failed = true; voiceSay(SPEECH_ERRORS[e.error] || 'Speech recognition stopped.', false, true); };
+  mine.onend = () => {
+    if (rec !== mine) return;
+    clearTimeout(hearTimer); rec = null; listening = false; micPaint();
+    if (!session) { finish(); return; }
+    if (session.cancelled) return;
+    /* The key can be let go before or after the recogniser ends. Whichever comes second uses the words. */
+    if (session.released) finish(); else { session.ended = true; if (!failed) voiceSay('Still holding V: let go to use what was heard.', true); }
+  };
+  try { mine.start(); } catch (e) { rec = null; hold = null; voiceSay('Speech recognition did not start.', false, true); return; }
+  listening = true; micPaint(); voiceSay(held ? 'Listening while you hold V…' : 'Listening…', true); wait();
+}
+function stopListening() {              // cancel: nothing is applied
+  if (hold) hold.cancelled = true;
+  const r = rec; rec = null; listening = false; hold = null; clearTimeout(hearTimer); micPaint();
+  if (r) { try { r.abort(); } catch (e) {} }
+  voiceSay('');
+}
+function pttDown() { if (!voiceReady()) return; ptt = true; startListening(true); }
+function pttUp() {
+  ptt = false; const h = hold; hold = null;
+  if (!h || h.cancelled) return;
+  if (h.ended) h.finish(); else { h.released = true; try { if (rec) rec.stop(); } catch (e) {} }
+}
+$('btnMic').onclick = () => { if (listening) stopListening(); else startListening(false); };
+document.addEventListener('keydown', e => {
+  if (e.code !== 'KeyV' || e.isComposing || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;     // Ctrl+V stays paste
+  if (typingIn(e.target) || typingIn(document.activeElement)) return;      // in a text box V is a letter
+  e.preventDefault();
+  if (e.repeat || ptt) return;
+  pttDown();
+}, true);
+document.addEventListener('keyup', e => { if (e.code !== 'KeyV' || !ptt) return; e.preventDefault(); pttUp(); }, true);
+window.addEventListener('blur', () => { if (ptt) pttUp(); });       // the key was let go somewhere else
+if (!secure()) { $('btnMic').disabled = true; $('micKey').hidden = true; voiceSay(NO_SECURE, true); }
+else if (!SR) { $('btnMic').hidden = true; $('micKey').hidden = true; voiceSay(NO_VOICE, true); }
+
 listCameras();
 
 /* On load: a link from the notebook asks first; otherwise this tab's earlier server (a reload) or the server that

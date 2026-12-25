@@ -9,10 +9,18 @@ Protocol (/ws):
   client -> server  text  {"type":"hello","token":"..."}            first message; token only if the server has one
                     text  {"type":"config", ...StreamConfig fields, "style":..., "scene":..., "prompt":...}
                     text  {"type":"reset"}                           new keyframe, empty history
+                    text  {"type":"mod","strength":..,"control_scale":..,"prompt_b":..,"mix":0..1,"suffix":..}
+                          live modulation for the next model pass: nothing is reset and nothing is echoed. Keys left
+                          out keep their last value; {"type":"mod","clear":true} removes all of it. The SD engine uses
+                          every key (the prompt becomes a blend of prompt + suffix and prompt_b + suffix); the Cosmos
+                          engines use the strength only, and the nano engine ignores the message.
                     bytes float64 capture-time (ms, little endian) + JPEG   one camera frame
   server -> client  text  {"type":"hello","info":{...}} | {"type":"error","message":...} | {"type":"config","config":{...}}
                     bytes uint32 header length + JSON header + JPEG  one output frame; the header carries the capture
-                          time of the newest camera frame it was made from, and timings
+                          time of the newest camera frame it was made from, and timings ("kind":"frame")
+                    bytes same framing, header {"kind":"control","t":..}   with config "preview":"control", once per
+                          model pass and before its output frames: the control image the engine used (the depth map),
+                          at most 256 px wide. Only engines that keep it send it (sd, mock).
 
 The token is never put in an address. One client at a time. The server paces itself: the engine takes the 4*chunk
 newest camera frames when it is ready for the next latent, so a slow machine drops camera frames instead of lagging.
@@ -25,6 +33,7 @@ import dataclasses
 import hmac
 import io
 import json
+import math
 import os
 import struct
 import threading
@@ -39,21 +48,44 @@ ROOT = Path(__file__).resolve().parents[1]
 EDITABLE = {"steps": int, "strength": float, "shift": float, "window": int, "sink": int, "cache": str, "guidance": float,
             "noise": str, "feedback": float, "feedback_mode": str, "seed": int, "chunk": int, "key_steps": int, "key_strength": float,
             "key_guidance": float, "sampler": str, "width": int, "height": int, "fps": float, "skip_static": float,
-            "motion_noise": float, "control_scale": float, "bank": str, "bank_bias": float}
+            "motion_noise": float, "control_scale": float, "bank": str, "bank_bias": float, "emph_up": float, "emph_down": float}
 LIMITS = {"steps": (1, 30), "strength": (0.05, 1.0), "shift": (0.5, 20.0), "window": (0, 16), "sink": (0, 4),
           "guidance": (1.0, 10.0), "feedback": (0.0, 0.9), "chunk": (1, 4), "key_steps": (0, 40), "key_strength": (0.05, 1.0),
           "key_guidance": (1.0, 10.0), "width": (192, 1280), "height": (192, 1280), "fps": (4.0, 60.0),
-          "skip_static": (0.0, 1.0), "motion_noise": (0.0, 0.5), "control_scale": (0.0, 2.0), "bank_bias": (-6.0, 0.0)}
+          "skip_static": (0.0, 1.0), "motion_noise": (0.0, 0.5), "control_scale": (0.0, 2.0), "bank_bias": (-6.0, 0.0),
+          "emph_up": (1.0, 2.0), "emph_down": (0.1, 1.0)}
 CHOICES = {"bank": ("none", "prev", "anchor", "anchor+prev"), "feedback_mode": ("delta", "blend"), "cache": ("replay", "last_step", "exact"), "noise": ("fresh", "fixed"), "sampler": ("euler", "renoise")}
+PREVIEWS = ("none", "control")
+MOD_NUM = {"strength": LIMITS["strength"], "control_scale": LIMITS["control_scale"], "mix": (0.0, 1.0)}
+MOD_TEXT = {"prompt_b": 6000, "suffix": 600}
+
+
+def clean_mod(msg: dict) -> dict:
+    """The usable keys of a "mod" message, clamped to the same limits as the config."""
+    out = {}
+    for k, (lo, hi) in MOD_NUM.items():
+        v = msg.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            out[k] = min(max(float(v), lo), hi)
+    for k, n in MOD_TEXT.items():
+        if isinstance(msg.get(k), str):
+            out[k] = msg[k].strip()[:n]
+    return out
 
 
 class MockEngine:
-    """Stands in for the model when testing the plumbing on a machine without one: tints and delays the frames."""
+    """Stands in for the model when testing the plumbing on a machine without one: tints and delays the frames.
+    Blue follows strength, red follows the modulation's mix, and the control image is a grey ramp, so a test can see
+    that a setting arrived."""
 
     def __init__(self, cfg):
         import torch
         self.cfg, self.torch, self.n_latents, self.prompt = cfg, torch, 0, ""
         self.device, self.dtype = "mock", "none"
+        self.mod, self.last_control = {}, None
+
+    def apply_mod(self, mod):
+        self.mod = dict(mod)
 
     def reset(self):
         self.n_latents = 0
@@ -64,7 +96,12 @@ class MockEngine:
     def step(self, frames):
         from .engine import Timings
         t0 = time.perf_counter(); time.sleep(0.03 * self.cfg.steps)
-        out = frames.clone(); out[:, 2] = (out[:, 2] * 0.5 + 0.5 * self.cfg.strength).clamp(0, 1)
+        mix = self.mod.get("mix", 0.0)
+        out = frames.clone(); out[:, 2] = (out[:, 2] * 0.5 + 0.5 * self.mod.get("strength", self.cfg.strength)).clamp(0, 1)
+        out[:, 0] = out[:, 0] * (1 - 0.8 * mix) + 0.8 * mix
+        h, w = frames.shape[-2:]
+        if self.last_control is None or self.last_control.shape[-2:] != (h, w):
+            self.last_control = self.torch.linspace(0, 1, w).view(1, 1, 1, w).expand(1, 3, h, w)
         if self.n_latents == 0:
             out = out[-1:]
         self.n_latents += max(1, frames.shape[0] // 4)
@@ -87,6 +124,9 @@ class Session:
         self.thread: threading.Thread | None = None
         self.style, self.scene, self.prompt_text = args.style, args.scene, ""
         self.sbs = False        # frames arrive as colour | depth side by side (the 3D-scene source sends its exact depth)
+        self.preview = "none"   # "control": also send the engine's control image (its depth map) with every pass
+        self.mod: dict = {}     # live modulation ("mod" messages), merged; mod_seq tells the worker it changed
+        self.mod_seq = 0
         self.stats = {"latents": 0, "frames_in": 0, "frames_out": 0, "dropped": 0}
         self.apply_prompt()
 
@@ -94,24 +134,31 @@ class Session:
     def apply_prompt(self, prompt: str | None = None):
         from .prompts import structured_prompt
         cfg = self.engine.cfg
-        if prompt:
-            self.prompt_text = prompt
-            text = prompt
-        else:
-            self.prompt_text = ""
-            text = structured_prompt(self.scene, self.style, cfg.width, cfg.height, cfg.fps)
+        self.prompt_text = prompt or ""
         if self.args.engine == "sd":
             from .sd_engine import style_prompt
             self.engine.set_prompt(prompt or style_prompt(self.scene, self.style)); return
+        # Only the SD engine weighs words. The others get the text without the marks, or "red++" would be encoded
+        # as written. The page still shows what was typed (self.scene and self.prompt_text keep it).
+        from .emphasis import strip_marks
+        scene = strip_marks(self.scene)
+        text = strip_marks(prompt) if prompt else structured_prompt(scene, self.style, cfg.width, cfg.height, cfg.fps)
         if self.args.engine.startswith("nano"):      # a plain caption: what the scene is, then how it should look
             from .sd_engine import STYLE_PROMPTS
-            self.engine.set_prompt(prompt or f"{self.scene} {STYLE_PROMPTS.get(self.style, self.style)}."); return
+            self.engine.set_prompt(text if prompt else f"{scene} {STYLE_PROMPTS.get(self.style, self.style)}."); return
         negative = self.args.negative_text if (cfg.guidance != 1.0 or (cfg.key_steps > 0 and cfg.key_guidance != 1.0)) else ""
         self.engine.set_prompt(text, negative)
 
     def public_config(self) -> dict:
         c = dataclasses.asdict(self.engine.cfg)
-        return {k: c[k] for k in EDITABLE if k in c} | {"style": self.style, "scene": self.scene, "prompt": self.prompt_text}
+        return {k: c[k] for k in EDITABLE if k in c} | {"style": self.style, "scene": self.scene, "prompt": self.prompt_text,
+                                                                 "preview": self.preview}
+
+    def set_mod(self, msg: dict):
+        """Called from the socket for every "mod" message; the worker picks the result up before its next pass."""
+        with self.lock:
+            self.mod = {} if msg.get("clear") else {**self.mod, **clean_mod(msg)}
+            self.mod_seq += 1
 
     def _apply_config(self, msg: dict):
         cfg = self.engine.cfg
@@ -119,6 +166,8 @@ class Session:
         is_sd = self.args.engine == "sd"
         if "sbs" in msg:
             self.sbs = bool(msg["sbs"]); self.inbox.clear()
+        if msg.get("preview") in PREVIEWS:
+            self.preview = msg["preview"]
         for k, cast in EDITABLE.items():
             if k not in msg or not hasattr(cfg, k):
                 continue
@@ -138,7 +187,7 @@ class Session:
             if getattr(cfg, k) != v:
                 setattr(cfg, k, v)
                 reset |= k in ("width", "height", "cache", "sink", "key_steps", "key_strength", "key_guidance", "fps", "seed", "bank", "control_scale")
-                reprompt |= k in ("width", "height", "fps", "guidance", "key_guidance", "key_steps")
+                reprompt |= k in ("width", "height", "fps", "guidance", "key_guidance", "key_steps", "emph_up", "emph_down")
         for k in ("style", "scene"):
             if isinstance(msg.get(k), str) and msg[k].strip() and getattr(self, k) != msg[k].strip()[:600]:
                 setattr(self, k, msg[k].strip()[:600]); reprompt = True
@@ -155,6 +204,8 @@ class Session:
     def start(self, loop, out_q):
         self.loop, self.out_q, self.running = loop, out_q, True
         self.inbox.clear(); self.engine.reset()
+        with self.lock:                             # a new page starts clean: no modulation left over from the last one
+            self.mod = {}; self.mod_seq += 1
         self.halt = threading.Event()               # this worker's own stop flag: a late thread can never be revived
         self.thread = threading.Thread(target=self._work, args=(self.halt,), daemon=True); self.thread.start()
 
@@ -186,10 +237,12 @@ class Session:
     def _work(self, halt):
         import torch
         eng = self.engine
+        mod_seen, mod_strength = -1, None
         while not halt.is_set():
             with self.lock:
                 cfg_msg, self.pending_cfg = self.pending_cfg, None
                 reset, self.want_reset = self.want_reset, False
+                mod, seq = (dict(self.mod) if self.mod_seq != mod_seen else None), self.mod_seq
             got = None
             try:
                 if cfg_msg:
@@ -198,6 +251,12 @@ class Session:
                     eng.reset()
                 if cfg_msg:      # after the reset, so "need" is what the next pass really takes
                     self._emit_text({"type": "config", "config": self.public_config(), "need": max(self.need(), 4 * getattr(eng.cfg, "chunk", 1))})
+                if mod is not None:
+                    if hasattr(eng, "apply_mod"):
+                        eng.apply_mod(mod)
+                    else:            # the Cosmos engines: strength is the one key they can follow (see the pass below)
+                        mod_strength = mod.get("strength")
+                mod_seen = seq       # only now: if the config above raised, this modulation is tried again next turn
                 got = self._take(self.need())
                 if got is None:
                     time.sleep(0.004); continue
@@ -212,7 +271,17 @@ class Session:
                 if frames.shape[-2:] != (h, w):
                     frames = fit(frames, w, h)
                 takes_depth = self.args.engine == "sd" or self.args.engine.startswith("nano")
-                out, tm = eng.step(frames, depth) if (depth is not None and takes_depth) else eng.step(frames)
+                # An engine without apply_mod reads its strength from the config. It gets the live value for this
+                # pass only, so the config echo and the next Apply still see what the page set.
+                live = mod_strength is not None and hasattr(eng.cfg, "strength") and not self.args.engine.startswith("nano")
+                old = eng.cfg.strength if live else None
+                if live:
+                    eng.cfg.strength = mod_strength
+                try:
+                    out, tm = eng.step(frames, depth) if (depth is not None and takes_depth) else eng.step(frames)
+                finally:
+                    if live:
+                        eng.cfg.strength = old
                 if out is None:      # frames were used but no picture came out (encoder filling up, or a still frame skipped)
                     self._emit_text({"type": "ack", "t": got[-1][0], "need": self.need()}); continue
                 self.stats["latents"] += 1
@@ -222,7 +291,9 @@ class Session:
                     except OSError:
                         pass
                 arr = (out.clamp(0, 1) * 255).round().byte().permute(0, 2, 3, 1).cpu().numpy()
-                head = {"t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"],
+                if self.preview == "control" and getattr(eng, "last_control", None) is not None:
+                    self._emit_control(got[-1][0], eng.last_control)
+                head = {"kind": "frame", "t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"],
                         "per": len(got), "need": self.need()}
                 for i, a in enumerate(arr):
                     self._emit_frame(dict(head, i=i), a)
@@ -238,6 +309,19 @@ class Session:
         buf = io.BytesIO(); Image.fromarray(arr).save(buf, format="JPEG", quality=self.args.jpeg_quality)
         hb = json.dumps(head).encode()
         self.stats["frames_out"] += 1
+        self._put(struct.pack("<I", len(hb)) + hb + buf.getvalue())
+
+    def _emit_control(self, t_ms: float, control):
+        """The control image of this pass, small: it is a preview, and it must not cost the stream anything."""
+        from PIL import Image
+        c = control[0].detach()
+        k = max(1, c.shape[-1] // 256)              # thin it out on the device, so little has to be copied off it
+        arr = (c[:, ::k, ::k].float().clamp(0, 1) * 255).round().byte().permute(1, 2, 0).cpu().numpy()
+        img = Image.fromarray(arr)
+        if img.width > 256:
+            img = img.resize((256, max(1, round(img.height * 256 / img.width))), Image.BILINEAR)
+        buf = io.BytesIO(); img.save(buf, format="JPEG", quality=70)
+        hb = json.dumps({"kind": "control", "t": t_ms}).encode()
         self._put(struct.pack("<I", len(hb)) + hb + buf.getvalue())
 
     def _emit_text(self, obj: dict):
@@ -414,6 +498,8 @@ async def ws_handler(request):
                 if m.get("type") == "config":
                     with s.lock:
                         s.pending_cfg = {**(s.pending_cfg or {}), **m}
+                elif m.get("type") == "mod":
+                    s.set_mod(m)
                 elif m.get("type") == "reset":
                     with s.lock:
                         s.want_reset = True

@@ -89,3 +89,42 @@ ol.steps { margin: 8px 0 0; padding-left: 1.2rem; font-size: .88rem; }
 ol.steps li { margin: 0 0 6px; }
 a.btnlink { display: inline-block; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); text-decoration: none; font-weight: 650; margin: 0 4px 4px 0; }
 canvas.stale { opacity: .55; transition: opacity .3s; }
+
+/* studio: views, insets, picture only */
+.studio [hidden] { display: none !important; }
+.stage select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font: inherit; font-size: .9rem; }
+.viewbar { font-size: .88rem; color: var(--muted); }
+.insetPick { display: inline-flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.insetPick.dim { opacity: .5; }
+kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel2); color: var(--ink); }
+.outwrap { position: relative; }
+.insets { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; justify-content: flex-end; align-items: flex-end; pointer-events: none; }
+.insets figure { position: relative; width: 22%; min-width: 84px; max-width: 260px; }
+.insets canvas { border-radius: 6px; border-color: rgba(255,255,255,.4); box-shadow: 0 2px 10px rgba(0,0,0,.6); }
+.insets figcaption { position: absolute; left: 6px; top: 3px; margin: 0; font-size: .68rem; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.stage[data-layout=large] .panes, .stage[data-layout=only] .panes { grid-template-columns: 1fr; }
+.stage[data-layout=large] #figIn, .stage[data-layout=only] #figIn { display: none; }
+/* The controls column is long: keep the picture in view while it scrolls. */
+@media (min-width: 981px) and (min-height: 700px) { .stage { position: sticky; top: 66px; align-self: start; } }
+#btnBack { display: none; }
+/* Picture only (H) and fullscreen (F) share these rules: nothing but the output, the insets and, if asked for, the numbers. */
+.stage.bare { position: fixed; inset: 0; z-index: 20; background: #000; }
+.stage.bare > * { display: none; }
+.stage.bare > .panes { display: block; width: 100%; height: 100%; }
+.stage.bare #figIn, .stage.bare #figOut > figcaption { display: none; }
+.stage.bare #figOut, .stage.bare .outwrap { width: 100%; height: 100%; }
+.stage.bare #cout { width: 100%; height: 100%; object-fit: contain; border: 0; border-radius: 0; }
+.stage.bare.showstats > #stats { display: block; position: absolute; top: 0; left: 0; right: 0; margin: 0; padding: 6px 10px; min-height: 0; background: rgba(0,0,0,.6); color: #ddd; z-index: 2; font-size: .8rem; }
+.stage.bare > #btnBack { display: block; position: absolute; left: 10px; bottom: 10px; z-index: 3; opacity: .85; }
+.stage.bare.nocursor { cursor: none; }
+.stage.bare.nocursor > #btnBack { display: none; }
+
+/* studio: sound and voice */
+.controls label.line { display: flex; gap: 6px; align-items: flex-start; }
+.drive { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 8px; align-items: center; margin-top: 10px; font-size: .86rem; color: var(--muted); }
+.controls .drive label { margin: 0; display: flex; gap: 6px; align-items: flex-start; }
+.controls .drive input[type=range], .controls .drive select { margin: 0; }
+#meter { display: block; width: 100%; height: auto; margin-top: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
+.controls audio { width: 100%; margin-top: 8px; }
+#btnMic[aria-pressed="true"], #btnAudio[aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }
+.hint.bad { color: var(--warn); }

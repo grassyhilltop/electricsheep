@@ -1,16 +1,54 @@
-# Electric Sheep: real-time restyling of a camera or a 3D scene
+# Electric Sheep
 
-Can a video diffusion model restyle a live picture the way StreamDiffusion does with Stable Diffusion? This repository
-holds three stream engines behind one server and one studio page, the measurements, and double-click launchers for a Mac.
+Live restyling of a webcam or a 3D scene with diffusion models, fast enough to play with: a studio page in the
+browser, a model server on your Mac or a Colab GPU, and music or your voice as controls.
 
-**Site, clips and write-up: https://grassyhilltop.github.io/electricsheep/** · [studio](https://grassyhilltop.github.io/electricsheep/docs/studio.html) · [Colab notebook](https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb) · [hand-off notes](docs/HANDOFF.md) · [research notes](docs/RESEARCH.md)
+**[Site and write-up](https://grassyhilltop.github.io/electricsheep/)** · **[Studio](https://grassyhilltop.github.io/electricsheep/docs/studio.html)** · [Colab notebook](https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb) · [hand-off notes](docs/HANDOFF.md) · [research notes](docs/RESEARCH.md)
+
+| SD-Turbo with a memory | Sound-driven 3D scenes |
+|---|---|
+| ![Camera, SD-Turbo frame by frame, with fixed noise and memory, with an anime prompt](docs/media/sd_memory.gif) | ![Depth maps of three abstract scenes moving to a 120 bpm signal, and SD-Turbo's pictures from them](docs/media/audio_scenes.gif) |
+| Camera · frame by frame (a new person every frame) · fixed noise + memory · anime prompt | Top: the depth of three scenes moving to a beat. Bottom: SD-Turbo's picture; the pitch names the colour |
+
+| Cosmos 3 student, one pass per 4 frames | A 3D scene as the source |
+|---|---|
+| ![Camera and the distilled Cosmos student at one pass and two steps](docs/media/student.gif) | ![A primitive 3D room, its depth, and what the engines make of it](docs/media/world.gif) |
+| 45 to 49 fps at 640 × 352 on a Colab T4 | The scene keeps geometry stable; the model repaints |
+
+The people in these clips were generated with Cosmos; nobody real appears. Everything was measured on Colab GPUs.
+**Nothing has been run on a Mac yet**, and the sound and voice features have only been tested with generated sound and a stubbed recogniser.
+
+## What you can do in the studio
+
+* **Sources:** camera, six 3D scenes (a room and five abstract ones), a demo clip, a video file; the camera and a scene can be blended.
+* **Memory on/off** (SD-Turbo): a checkbox, and another for "same noise every frame", so you can feel what each does.
+* **Sound:** tab audio, a microphone (or a loopback device such as BlackHole for system audio) or an audio file. Loudness, bass, mids, highs,
+  beats and pitch are measured in the page and can drive the 3D scene, the strength, the depth control, a blend toward a second prompt,
+  and a colour word chosen by the pitch. Presets: Calm, Pulse, Wild. No audio leaves the page.
+* **Voice:** press Speak or hold `V` and say the scene ("raining bananas in a purple haze"); "style anime" switches the style.
+* **Prompt emphasis** (SD-Turbo): `red++`, `+++red`, `(purple haze)++`, `fog-`. Each plus is ×1.2, capped at 1.7: on one-step SD-Turbo
+  nothing shows below about 1.5 and the picture breaks above about 2.
+* **Views:** side by side, output large with insets (what is sent, the depth map, the 3D scene), picture only, fullscreen. Keys `L` `I` `H` `F`.
+
+### How the SD-Turbo "memory" works
+
+No weight is changed and there is no LoRA: it is run-time code around stock SD-Turbo.
+
+1. **The same noise every frame.** This alone takes warp error from 22.8 to 3.8.
+2. **A depth ControlNet** holds the layout.
+3. **Extended self-attention** (the first of StreamV2V's three ideas): in the coarser layers each frame's self-attention also reads the
+   features of the first frame, which stays pinned, and of the previous frame. Warp error 2.9, about 5% slower (6.3 → 6.0 fps on a T4);
+   in every layer 2.5 and 16% slower.
+
+Not used: StreamV2V's feature fusion and token-merged bank (its paper reports +25% time for the full method), and everything in
+StreamDiffusionV2, which is a video model (Wan/CausVid) with a rolling KV cache; those ideas live in the Cosmos engine here.
 
 ## Where it stands (25 Dec 2026)
 
 | Engine | What it is | Measured | Styling | On an M5 Max (estimate, not measured) |
 |---|---|---|---|---|
 | `torch` / `mlx` | **Cosmos3-Edge with a distilled student adapter**: one transformer pass per 4 frames | 61 to 64 fps at 448 × 256 (83 compiled), 45 to 49 at 640 × 352, 27.5 at 832 × 480 on a Colab T4; warp error 2.4 to 2.7 | one clean "animated" look; the prompt only nudges it | camera rate at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480 |
-| `sd` | **SD-Turbo + depth ControlNet + fixed noise + feature bank**: one UNet pass per frame, no training | warp error 22.8 → 2.5 (camera clip itself: 1.3); 5 to 6 fps on a T4 | strong, set by the prompt | 10 to 15 fps in PyTorch on the Mac GPU |
+| `sd` | **SD-Turbo + depth ControlNet + fixed noise + feature bank**: one UNet pass per frame, no training | warp error 22.8 → 2.9 at 6.0 fps on a T4 (2.5 at 5.3 fps with the memory in every layer; the camera clip itself: 1.3) | strong, set by the prompt | 10 to 15 fps in PyTorch on the Mac GPU |
 | `nano` / `nano-mlx` | **Cosmos3-Nano-Sim-Transfer**: depth or edges in, video generated from noise in 4 distilled steps | **not run with the real weights**: Colab had no A100 or L4 on 25 Dec; engine checked for mechanics on a small model. NVIDIA reports 14.6 fps on an H100 | from the caption | 2.5 to 5 fps |
 
 Warp error: each output frame is moved along the input clip's optical flow and compared with the next output frame
@@ -63,7 +101,7 @@ settings decide the styling.
 
 **SD-Turbo with a memory.** `cosmos_stream/sd_engine.py` keeps StreamDiffusion's frame-by-frame core and adds what
 makes it hold still: a depth ControlNet for structure, the same noise every frame, and self-attention that also reads
-the features of the first and the previous frame (StreamV2V's feature bank). Fixed noise does most of the work, the
+the features of the first and the previous frame (StreamV2V's extended self-attention, with a pinned first frame; none of its feature fusion or token merging, and no change to any weight). Fixed noise does most of the work, the
 bank the rest.
 
 **Nano-Sim-Transfer.** NVIDIA's own distilled, causal Cosmos 3. It takes no picture, only a control video (depth,

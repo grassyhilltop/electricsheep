@@ -29,7 +29,7 @@
   <div class="kpis">
     <div class="kpi"><b>83 fps</b><span>Cosmos student at 448 × 256 on a Colab T4, compiled (49 to 67 eager); 28 to 31 fps at 832 × 480</span></div>
     <div class="kpi"><b>45 to 49 fps</b><span>the student at 640 × 352, one pass per 4 frames, on the same T4 where its 20-step teacher does 0.8</span></div>
-    <div class="kpi"><b>22.8 → 2.5</b><span>warp error of SD-Turbo once fixed noise and the frame memory are added (the camera clip itself: 1.3)</span></div>
+    <div class="kpi"><b>22.8 → 2.9</b><span>warp error of SD-Turbo once fixed noise and the frame memory are added, at 6.0 fps on a T4 (2.5 at 5.3 fps with the memory in every layer; the camera clip itself: 1.3)</span></div>
     <div class="kpi"><b>2.4 to 2.7</b><span>warp error of the Cosmos student: the two routes are equally steady</span></div>
   </div>
   <p class="muted">Round two ran on a Colab T4 in half precision (25 Dec 2026): the only GPU Colab would allocate, and one session at a time.
@@ -72,8 +72,9 @@
 
   <h2>Route B: SD-Turbo with depth control and a memory</h2>
   <p>The other direction: start from an image model with a strong style prior (the one Diffusion Studio already uses) and add what a video model has.
-  One UNet pass per camera frame, a depth ControlNet for structure, the <b>same noise every frame</b>, and a <b>feature bank</b>: every self-attention
-  layer also attends to the features of the first frame and of the previous frame. No training.</p>
+  One UNet pass per camera frame, a depth ControlNet for structure, the <b>same noise every frame</b>, and a <b>memory</b> (StreamV2V's extended self-attention, with a pinned first frame): self-attention in the coarser layers (every layer as an option)
+  also attends to the features of the first frame and of the previous frame. No training and no change to any weight: it is run-time code,
+  and the studio has a checkbox to switch it off and feel the difference.</p>
   <figure><video src="media/show_sd_memory.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:1536/384"></video>
     <figcaption>Camera; SD-Turbo + depth frame by frame (a different person in every frame); with fixed noise and the memory; the same with an anime prompt.</figcaption></figure>
   <div class="tablewrap"><table>
@@ -117,7 +118,7 @@
       <td><b>Possibly.</b> It is 16 B parameters; NVIDIA reports 44 to 53 GB peak in its own pipeline and 8.3 frames a second on an RTX Pro 6000. Our engine keeps one tower in memory (14 GB at 16 bits, about 7 at 8 bits) but has not run with real weights.</td></tr>
     <tr><td><b>Things only a video model can do:</b> predict frames ahead of the input to hide latency, keep an object through an occlusion, follow a camera-pose signal (Edge accepts 9-D camera motion).</td>
       <td><b>Not yet used.</b> Worth a prototype for the 3D scene, where the engine knows the camera's next pose. It needs a second distillation.</td></tr>
-    <tr><td><b>Steadier video.</b> StreamDiffusionV2's own benchmark has warp error 117 and 103 for image-based streams (StreamDiffusion, StreamV2V) against 73 to 79 for video-model streams, and names fast motion as where image streams tear.</td>
+    <tr><td><b>Steadier video.</b> StreamDiffusionV2's paper lists warp error 117 and 103 for image-based streams (StreamDiffusion, StreamV2V; the figures match the StreamV2V paper's, so probably not re-run) against 73 to 79 for video-model streams, and names fast motion as where image streams tear.</td>
       <td><b>Not shown here.</b> With fixed noise, depth and the memory the two routes measure the same (2.4 to 2.7) on a seated webcam clip. Fast pans and occlusions were not tested and are where a difference would appear.</td></tr>
     <tr><td>Physical plausibility, multi-view, sim-to-real</td><td>No: those are robotics and driving uses of the 16 B models on datacentre GPUs.</td></tr>
   </table></div>
