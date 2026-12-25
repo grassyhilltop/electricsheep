@@ -106,6 +106,6 @@ the control stream needs the real VAE encoder; if both are wrong, compare one la
 
 * Colab: every VM has a hard cap and an idle release (`cloud/vm_guard.sh`); jobs run detached; stop only your own VM
   by name; never print a token; report compute units each turn (about US$0.10 a unit); no large files to Drive.
-  Balance after round two: 276.47 units (round two used 5.26, round one 4.01); round three COLAB_R3.
+  Balance after round two: 276.47 units (round two used 5.26, round one 4.01); round three used 0.73 (balance 275.74).
 * Downloads on the Mac go to `~/devlocal/models/<org>/<repo>`; ask before anything over 30 GB or gated.
 * Develop on `claude/zen-clarke-ft82zf`; `main` serves GitHub Pages and may be fast-forwarded.

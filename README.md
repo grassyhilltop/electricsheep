@@ -155,7 +155,7 @@ Round one (plain model):
 * **Diffusion Studio** (SD-Turbo with depth and canny ControlNets on Core ML) lives in the private repository
   `grassyhilltop/tiny-cua`, branch `rlvr-transfer-eval`, under `demo/fast-eyes/dev/research/diffusion/live/`.
 * Colab runs follow `tiny-cua/docs/COLAB.md`: every VM has a hard cap and an idle release, tokens are never printed.
-  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h), round three COLAB_R3. About US$0.10 a unit.
+  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h), round three 0.7 (one T4, 37 min). About US$0.10 a unit.
 * Weights: Cosmos3-Edge and Nano-Sim-Transfer are under OpenMDW 1.1; TAEHV and TAESD are MIT; SD-Turbo is under
   Stability AI's community licence. Only the student adapter is stored here. The people in the clips under
   `docs/media/` were generated with Cosmos3-Edge; nobody real appears.

@@ -35,5 +35,24 @@
   "result": "ran away on this link: 3.1 to 3.5 fps, 8.5 to 17 s behind, link 7.5 to 10 s",
   "kept": "fixed window of 2 x frames-per-pass + 2"
  },
- "errors": []
+ "errors": [],
+ "public_page_with_the_notebooks_link": {
+  "page": "https://grassyhilltop.github.io/electricsheep/docs/studio.html#server=\u2026&token=\u2026",
+  "prompt_shown": true,
+  "address_bar_clean": true,
+  "connect_s": 0.7,
+  "camera": {
+   "fps_on_screen": 5.2,
+   "model_fps": 45.4,
+   "camera_to_screen_s": 1.92,
+   "link_ms": 1674
+  },
+  "world": {
+   "fps_on_screen": 10.2,
+   "model_fps": 45.4,
+   "camera_to_screen_s": 1.4,
+   "link_ms": 764
+  },
+  "errors": []
+ }
 }
