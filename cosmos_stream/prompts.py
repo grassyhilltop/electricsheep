@@ -23,6 +23,10 @@ STYLES = {
                  style="Claymation with hand-sculpted plasticine figures, fingerprints and soft studio lighting", mood="Playful, handmade"),
     "cyberpunk": dict(medium="Cinematic sci-fi footage", colors="Neon magenta and cyan against deep shadow, wet reflections",
                       style="Cyberpunk night city aesthetic, neon signs, holograms, rain-slick surfaces, volumetric haze", mood="Moody, electric"),
+    "pixar": dict(medium="3D computer-animated feature film", colors="Warm, saturated, softly lit colours with smooth gradients",
+                  style="Stylized 3D animated film look, smooth rounded shapes, big expressive eyes, subsurface-scattered skin, soft global illumination", mood="Friendly, cinematic"),
+    "comic": dict(medium="Ink and colour comic book illustration", colors="Bold flat colours, strong black outlines, halftone dot shading",
+                  style="Graphic novel comic book art with thick ink outlines, cel shading and halftone dots", mood="Punchy, graphic"),
     "lego": dict(medium="Stop-motion brick animation", colors="Glossy primary plastic colours",
                  style="Everything is built from small plastic toy bricks, studs visible, macro photography", mood="Playful, miniature"),
 }

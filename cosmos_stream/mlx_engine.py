@@ -24,7 +24,7 @@ DTYPES = {"fp16": mx.float16, "fp32": mx.float32, "bf16": mx.bfloat16, None: Non
 
 class CosmosStreamMLX:
     def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, dtype: str | None = None,
-                 tae_device: str | None = None, compile: bool = True):
+                 tae_device: str | None = None, compile: bool = True, lora: str | None = None):
         import torch
         from transformers import AutoTokenizer
 
@@ -46,6 +46,7 @@ class CosmosStreamMLX:
         self.qk_norm_text = bool(c.get("qk_norm_for_text", True))
 
         self.w = self._load_weights(model_dir / "transformer")
+        self.lora_meta = self._merge_lora(lora) if lora else {}
         half = self.hd // 2
         self._inv_freq = mx.array((1.0 / (c["rope_theta"] ** (np.arange(0, self.hd, 2, dtype=np.float32) / self.hd))).astype(np.float32))
         axes = list(c.get("rope_axes_dim") or (c.get("rope_scaling") or {}).get("mrope_section") or [24, 20, 20])
@@ -65,7 +66,7 @@ class CosmosStreamMLX:
         self.tae_dtype = torch.float16 if self.tae_device.type in ("cuda", "mps") else torch.float32
         self.tae = taehv_mod.TAEHV(str(Path(taehv_dir) / "taew2_2.pth")).to(self.tae_device, self.tae_dtype).eval()
 
-        self._layers = mx.compile(self._layers_impl) if compile else self._layers_impl
+        self._compile, self._ids = compile, None
         self._text = None; self._text_neg = None
         self.reset()
 
@@ -82,6 +83,23 @@ class CosmosStreamMLX:
         mx.eval(w)
         return w
 
+    def _merge_lora(self, path: str) -> dict:
+        """Fold a distilled adapter into the weights: W += B @ A (float32), as cosmos_stream.lora.merge_lora does."""
+        sd, md = mx.load(path, return_metadata=True)
+        for key in [k for k in sd if k.endswith(".lora_A")]:
+            name = key[: -len(".lora_A")] + ".weight"
+            delta = sd[key[: -len(".lora_A")] + ".lora_B"].astype(mx.float32) @ sd[key].astype(mx.float32)
+            self.w[name] = (self.w[name].astype(mx.float32) + delta).astype(self.w[name].dtype)
+        mx.eval(self.w)
+        return json.loads(md.get("electric_sheep", "{}"))
+
+    @property
+    def layer_ids(self) -> list[int]:
+        return list(self.cfg.layers) if self.cfg.layers else list(range(self.n_layers))
+
+    def _text_ctx(self, text):
+        return [text[0][i] for i in self.layer_ids], [text[1][i] for i in self.layer_ids]
+
     # ------------------------------------------------------------------ stream state
     def reset(self):
         self.hist = _History()
@@ -89,7 +107,7 @@ class CosmosStreamMLX:
         self.stae = self._taehv_mod.StreamingTAEHV(self.tae)
         self.rng = np.random.default_rng(self.cfg.seed)
         self._fixed_noise = None
-        self._prev_out = None; self._prev_cam = None; self._pending = None
+        self._prev_out = None; self._prev_cam = None; self._last_cam = None; self._pending = None
 
     @property
     def grid(self):
@@ -186,11 +204,11 @@ class CosmosStreamMLX:
         return mx.array(np.stack([t.reshape(-1), h.reshape(-1), w.reshape(-1)], 0))
 
     def _layers_impl(self, h, cos, sin, ctx_k, ctx_v):
-        """The 28 generation-tower layers. Returns (hidden, [keys before rotation], [values])."""
+        """The generation-tower layers that run. Returns (hidden, [keys before rotation], [values])."""
         w, hd = self.w, self.hd
         N = h.shape[0]
         ks, vs = [], []
-        for i in range(self.n_layers):
+        for j, i in enumerate(self._ids):
             a = f"layers.{i}.self_attn."
             g = self._rms(h, w[f"layers.{i}.input_layernorm_moe_gen.weight"])
             k = self._rms((g @ w[a + "add_k_proj.weight"].T).reshape(N, self.Hkv, hd), w[a + "norm_added_k.weight"])
@@ -199,7 +217,7 @@ class CosmosStreamMLX:
             q = self._rot(self._rms((g @ w[a + "add_q_proj.weight"].T).reshape(N, self.H, hd), w[a + "norm_added_q.weight"]), cos, sin)
             kr = self._rot(k, cos, sin).transpose(1, 0, 2)
             if ctx_k is not None:
-                kr, v = mx.concatenate([ctx_k[i], kr], axis=1), mx.concatenate([ctx_v[i], v], axis=1)
+                kr, v = mx.concatenate([ctx_k[j], kr], axis=1), mx.concatenate([ctx_v[j], v], axis=1)
             h = h + self._attend(q, kr, v) @ w[a + "to_add_out.weight"].T
             h = h + self._mlp(self._rms(h, w[f"layers.{i}.post_attention_layernorm_moe_gen.weight"]), f"layers.{i}.mlp_moe_gen")
         return h, ks, vs
@@ -215,6 +233,10 @@ class CosmosStreamMLX:
             e = e.astype(self.dtype)
             h = mx.concatenate([h[:n_clean], h[n_clean:] + e], axis=0) if n_clean else h + e
         cos, sin = self._rope(pos)
+        ids = tuple(self.layer_ids)
+        if ids != getattr(self, "_ids", None):      # the layer set is baked into the compiled graph
+            self._ids = ids
+            self._layers = mx.compile(self._layers_impl) if self._compile else self._layers_impl
         h, ks, vs = self._layers(h, cos, sin, ctx_k, ctx_v)
         out = None
         if want_out:
@@ -226,7 +248,7 @@ class CosmosStreamMLX:
         return out, kv
 
     def _context(self, text, slots_hist):
-        ks, vs, L = text
+        (ks, vs), L = self._text_ctx(text), text[2]
         if not self.hist.k:
             return ks, vs
         cos, sin = self._rope(self._positions(slots_hist, L))
@@ -297,6 +319,14 @@ class CosmosStreamMLX:
             return self._fixed_noise
         return self.rng.standard_normal(shape, dtype=np.float32)
 
+    def warmup(self, groups: int | None = None):
+        """Run a throwaway stream on noise so every graph shape is compiled before the camera starts."""
+        cfg, torch = self.cfg, self.torch
+        self.reset(); g = torch.Generator().manual_seed(1)
+        for i in range(groups or (cfg.sink + cfg.window + 3)):
+            self.step(torch.rand(1 if i == 0 else 4 * cfg.chunk, 3, cfg.height, cfg.width, generator=g))
+        self.reset()
+
     def _sync(self):
         pass      # every forward ends in mx.eval, so the timings already include the GPU work
 
@@ -312,6 +342,9 @@ class CosmosStreamMLX:
             guidance = cfg.key_guidance
         else:
             sig = list(cfg.sigmas) if cfg.sigmas else flow_sigmas(cfg.steps, cfg.strength if z_in is not None else 1.0, cfg.shift)
+            if cfg.motion_noise > 0 and z_in is not None and self._prev_cam is not None and not cfg.sigmas:
+                d = min(1.0, float(np.sqrt(np.mean((z_in[:, :1] - self._prev_cam) ** 2))) / 0.5)
+                sig = flow_sigmas(cfg.steps, max(0.05, cfg.strength - cfg.motion_noise * d), cfg.shift)
         use_neg = self._text_neg is not None and guidance != 1.0
         shape = (self.zc, n_new, cfg.height // 16, cfg.width // 16)
         eps = self._noise(shape) if eps is None else eps
@@ -333,7 +366,7 @@ class CosmosStreamMLX:
         t0 = time.perf_counter()
 
         if cfg.cache == "exact":
-            ctx = (self._text[0], self._text[1]); ctx_neg = (self._text_neg[0], self._text_neg[1]) if use_neg else None
+            ctx = self._text_ctx(self._text); ctx_neg = self._text_ctx(self._text_neg) if use_neg else None
             clean = mx.concatenate(self.hist.latents, axis=0) if self.hist.latents else None
             pos = self._positions(slots_hist + slots_new, L)
             pos_neg = self._positions(slots_hist + slots_new, self._text_neg[2]) if use_neg else None
@@ -390,7 +423,13 @@ class CosmosStreamMLX:
             if self._pending is None or self._pending.shape[1] < need:
                 return None, tm
             z_in, self._pending = self._pending[:, :need], (self._pending[:, need:] if self._pending.shape[1] > need else None)
-        z = self.denoise_latent(z_in, tm)
+        if (self.cfg.skip_static > 0 and z_in is not None and self._prev_out is not None and self._last_cam is not None
+                and z_in.shape == self._last_cam.shape and float(np.sqrt(np.mean((z_in - self._last_cam) ** 2))) < self.cfg.skip_static):
+            z = self._prev_out; tm.skipped = True
+        else:
+            if z_in is not None:
+                self._last_cam = z_in
+            z = self.denoise_latent(z_in, tm)
         t2 = time.perf_counter()
         out = self.decode_latent(z)
         t3 = time.perf_counter()

@@ -29,6 +29,9 @@ ap.add_argument("--frames", type=int, default=81)
 ap.add_argument("--dtype", default=None)
 ap.add_argument("--device", default=None)
 ap.add_argument("--save-video", type=int, default=1)
+ap.add_argument("--lora", default=None, help="distilled adapter to merge into the weights")
+ap.add_argument("--compile", action="store_true", help="torch.compile the generation pass (CUDA graphs)")
+ap.add_argument("--tag", default="")
 args = ap.parse_args()
 
 out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
@@ -52,12 +55,23 @@ for entry in sweep:
     if negative == "default":
         negative = json.dumps(json.loads((Path(args.model) / "assets/negative_prompt.json").read_text()))
     group = entry.pop("group", "main")
+    student = entry.pop("student", 0)     # 1 or 2: run as the distilled 1- or 2-step student (needs --lora)
     cfg = StreamConfig(**entry)
     if eng is None:
         t0 = time.time()
-        eng = CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype)
+        eng = CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, lora=args.lora)
+        if args.compile:
+            eng.compile()
         print(f"loaded on {eng.device} {eng.dtype} in {time.time() - t0:.1f}s", flush=True)
+    if student:        # the settings the adapter was trained for (noise levels, window, layers), then the entry's own
+        from cosmos_stream.lora import apply_meta
+        cfg = apply_meta(cfg, eng.lora_meta, steps=student, cache=entry.get("cache", "last_step"))
+        for k2, v2 in entry.items():
+            if k2 in ("window", "sink", "layers", "motion_noise", "skip_static", "sigmas", "sampler", "key_steps", "key_strength", "key_guidance"):
+                setattr(cfg, k2, v2)
     eng.cfg = cfg
+    if args.compile:
+        eng.set_prompt(prompt, negative); t0 = time.time(); eng.warmup(); print(f"compiled/warmed in {time.time() - t0:.1f}s", flush=True)
     eng.reset()
     t0 = time.time(); eng.set_prompt(prompt, negative); eng._sync(); prompt_s = time.time() - t0
     n_frames = 1 + 4 * ((args.frames - 1) // 4)
@@ -82,7 +96,7 @@ for entry in sweep:
     d_in = (luma(src[1:n]) - luma(src[:n - 1])).abs().mean().item()
     a, b = luma(src[:n]).flatten(), luma(video[:n]).flatten()
     follow = torch.corrcoef(torch.stack([a, b]))[0, 1].item()
-    r = {"name": name, "group": group, "prompt": prompt if len(prompt) < 200 else f"[structured: {style}] {scene}", "config": entry, "device": str(eng.device), "dtype": str(eng.dtype).replace("torch.", ""),
+    r = {"name": name + args.tag, "group": group, "student_steps": student, "lora": Path(args.lora).name if args.lora else None, "compiled": args.compile, "prompt": prompt if len(prompt) < 200 else f"[structured: {style}] {scene}", "config": entry, "device": str(eng.device), "dtype": str(eng.dtype).replace("torch.", ""),
          "tokens_per_latent": eng.tokens_per_frame, "text_tokens": eng._text[2], "prompt_cache_ms": round(prompt_s * 1000, 1),
          "ms_per_latent": round(per_latent * 1000, 1), "fps": round(4 / per_latent, 2),
          "ms": {k: round(mean(k) * 1000, 2) for k in ("encode", "denoise", "replay", "decode")},
@@ -91,10 +105,10 @@ for entry in sweep:
          "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if eng.device.type == "cuda" else None}
     results.append(r); print(json.dumps(r), flush=True)
     if args.save_video:
-        write_video(str(out / f"{name}.mp4"), video, cfg.fps)
-    sheets.setdefault(group, [("input", src)]).append((f"{name} {r['fps']}fps", video))
-    (out / "results.json").write_text(json.dumps(results, indent=2))
+        write_video(str(out / f"{name}{args.tag}.mp4"), video, cfg.fps)
+    sheets.setdefault(group, [("input", src)]).append((f"{name}{args.tag} {r['fps']}fps", video))
+    (out / f"results{args.tag}.json").write_text(json.dumps(results, indent=2))
 
 for group, rows in sheets.items():
-    contact_sheet(rows, str(out / f"sheet_{group}.jpg"))
+    contact_sheet(rows, str(out / f"sheet_{group}{args.tag}.jpg"))
 print("BENCH_DONE", flush=True)

@@ -60,7 +60,7 @@ subprocess.Popen(['bash', '-c', $(printf '%s' "$2" | python3 -c 'import sys,json
 print('started $name')
 PY
     ;;
-  sync) tar czf "$S/es.tgz" --exclude="docs/media/show_*" --exclude="__pycache__" -C "$HERE/.." cosmos_stream bench cloud tests docs && timeout 300 $C upload -s "$NAME" "$S/es.tgz" /content/es.tgz 2>&1 | redact
+  sync) tar czf "$S/es.tgz" --exclude="docs/media/show_*" --exclude="__pycache__" -C "$HERE/.." cosmos_stream bench cloud tests train docs && timeout 300 $C upload -s "$NAME" "$S/es.tgz" /content/es.tgz 2>&1 | redact
     runpy <<'PY'
 import subprocess, os
 os.makedirs('/content/es', exist_ok=True)

@@ -60,6 +60,11 @@ class StreamConfig:
     feedback: float = 0.0             # how much each frame starts from the previous output instead of the camera
     feedback_mode: str = "delta"      # "delta": previous output + the camera latent's change since then (carries the
                                       # style forward, injects only motion); "blend": plain mix with the previous output
+    layers: list[int] | None = None   # generation-tower layers to run (None = all 28); a pruned student names fewer
+    motion_noise: float = 0.0         # StreamDiffusionV2's motion-aware noise: lower the noise level by up to this
+                                      # much when the camera latent changes a lot (fast motion keeps its structure)
+    skip_static: float = 0.0          # > 0: when the camera latent changed less than this (RMS), repeat the last
+                                      # output instead of running the model (StreamDiffusion's similarity filter)
     seed: int = 0
     add_templates: bool = True        # append the duration/resolution sentences the model was trained with
     template_seconds: float = 5.0     # duration reported in the template
@@ -73,6 +78,7 @@ class Timings:
     decode: float = 0.0
     total: float = 0.0
     passes: int = 0
+    skipped: bool = False
 
     def as_ms(self) -> dict:
         return {k: round(getattr(self, k) * 1000, 2) for k in ("encode", "denoise", "replay", "decode", "total")} | {
@@ -99,7 +105,7 @@ def flow_sigmas(steps: int, strength: float, shift: float) -> list[float]:
 
 class CosmosStream:
     def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, device: str | None = None,
-                 dtype: torch.dtype | None = None, full_vae: bool = False):
+                 dtype: torch.dtype | None = None, full_vae: bool = False, lora: str | None = None):
         from diffusers import Cosmos3OmniTransformer
         from transformers import AutoTokenizer
 
@@ -109,10 +115,21 @@ class CosmosStream:
         self.device = torch.device(device)
         if dtype is None:   # half precision on GPUs (bf16 is what NVIDIA tested; fp16 checks out within 0.3%)
             dtype = {"cuda": torch.bfloat16, "mps": torch.float16}.get(self.device.type, torch.float32)
+            if self.device.type == "cuda":      # GPUs before Ampere (T4) have no native bfloat16
+                try:
+                    native = torch.cuda.is_bf16_supported(including_emulation=False)
+                except TypeError:
+                    native = torch.cuda.get_device_capability()[0] >= 8
+                dtype = torch.bfloat16 if native else torch.float16
         self.dtype = dtype
         model_dir = Path(model_dir)
         self.tok = AutoTokenizer.from_pretrained(model_dir / "text_tokenizer")
         self.tr = Cosmos3OmniTransformer.from_pretrained(model_dir / "transformer", torch_dtype=dtype).to(self.device).eval()
+        self.tr.lm_head = None                      # the text head is never used for video; frees 0.5 GB
+        self.lora_meta = {}
+        if lora:                                    # a distilled student: fold the adapter into the weights
+            from .lora import merge_lora
+            self.lora_meta = merge_lora(self.tr, lora)
         c = self.tr.config
         self.hd, self.p, self.zc = c.head_dim, c.latent_patch_size, c.latent_channel
         self.margin, self.base_fps, self.t_scale = c.unified_3d_mrope_temporal_modality_margin, float(c.base_fps), c.timestep_scale
@@ -143,6 +160,7 @@ class CosmosStream:
             from diffusers import AutoencoderKLWan
             self.vae = AutoencoderKLWan.from_pretrained(model_dir / "vae", torch_dtype=torch.float32).to(self.device).eval()
 
+        self._compiled = None
         self._text = None       # (K list, V list, L) for the prompt
         self._text_neg = None
         self.reset()
@@ -156,6 +174,7 @@ class CosmosStream:
         self._fixed_noise = None
         self._prev_out = None
         self._prev_cam = None
+        self._last_cam = None
         self._pending = None
 
     @property
@@ -246,14 +265,18 @@ class CosmosStream:
         w = torch.arange(gw, dtype=torch.float32, device=self.device).view(1, 1, -1).expand(len(slots), gh, -1)
         return torch.stack([t.flatten(), h.flatten(), w.flatten()], 0)
 
-    @torch.no_grad()
-    def _gen_forward(self, x: torch.Tensor, n_clean: int, sigma: float, pos: torch.Tensor,
-                     ctx_k: list[torch.Tensor] | None, ctx_v: list[torch.Tensor] | None, want_kv: bool = False,
-                     want_out: bool = True):
+    @property
+    def layer_ids(self) -> list[int]:
+        return list(self.cfg.layers) if self.cfg.layers else list(range(len(self.tr.layers)))
+
+    def _gen_impl(self, x: torch.Tensor, n_clean: int, sigma: float, pos: torch.Tensor,
+                  ctx_k: list[torch.Tensor] | None, ctx_v: list[torch.Tensor] | None, want_kv: bool = False,
+                  want_out: bool = True):
         """Generation tower over tokens x [N, patch_dim]; the first n_clean tokens are clean context (no timestep).
 
-        ctx_k/ctx_v: per-layer cached keys/values ([Hkv, M, hd], keys already rotated) the tokens attend to.
+        ctx_k/ctx_v: cached keys/values, one entry per layer that runs ([Hkv, M, hd], keys already rotated).
         Returns (velocity for the noisy tokens [N - n_clean, patch_dim] or None, per-layer (k unrotated, v) or None).
+        Gradients flow (the distillation script trains through this); `_gen_forward` is the no-grad entry point.
         """
         tr, hd = self.tr, self.hd
         h = tr.proj_in(x.to(self.dtype))
@@ -263,38 +286,70 @@ class CosmosStream:
             h = torch.cat([h[:n_clean], h[n_clean:] + temb], 0) if n_clean else h + temb
         cos, sin = self._rope(pos)
         kv = [] if want_kv else None
-        last = len(tr.layers) - 1
-        for i, layer in enumerate(tr.layers):
+        ids = self.layer_ids
+        for j, i in enumerate(ids):
+            layer = tr.layers[i]
             a = layer.self_attn
             g = layer.input_layernorm_moe_gen(h)
             k = a.norm_added_k(a.add_k_proj(g).unflatten(-1, (-1, hd)))
             v = a.add_v_proj(g).unflatten(-1, (-1, hd)).transpose(0, 1)
             if want_kv:
                 kv.append((k.transpose(0, 1).contiguous(), v.contiguous()))
-                if i == last and not want_out:
+                if j == len(ids) - 1 and not want_out:
                     break
             q = self._rot(a.norm_added_q(a.add_q_proj(g).unflatten(-1, (-1, hd))), cos, sin).transpose(0, 1)
             k = self._rot(k, cos, sin).transpose(0, 1)
             if ctx_k is not None:
-                k, v = torch.cat([ctx_k[i], k], 1), torch.cat([ctx_v[i], v], 1)
+                k, v = torch.cat([ctx_k[j], k], 1), torch.cat([ctx_v[j], v], 1)
             h = h + a.to_add_out(self._attend(q, k, v))
             h = h + layer.mlp_moe_gen(layer.post_attention_layernorm_moe_gen(h))
         out = tr.proj_out(tr.norm_moe_gen(h[n_clean:])).float() if want_out else None
         return out, kv
 
+    @torch.no_grad()
+    def _gen_forward(self, *args, **kwargs):
+        if self._compiled is None:
+            return self._gen_impl(*args, **kwargs)
+        # CUDA-graph outputs are overwritten by the next call: copy what is kept (the cache entries, the velocity).
+        out, kv = self._compiled(*args, **kwargs)
+        return (out.clone() if out is not None else None), ([(k.clone(), v.clone()) for k, v in kv] if kv is not None else None)
+
+    def compile(self, mode: str = "reduce-overhead"):
+        """Compile the generation pass (torch.compile; on CUDA "reduce-overhead" records CUDA graphs).
+
+        At 100 to 400 tokens a pass is bound by Python and dispatch overhead, not arithmetic, so this is where the
+        time is. Each new combination of shapes (context length while the window fills, token count) compiles once;
+        `warmup()` walks through them before the stream starts."""
+        self._compiled = torch.compile(self._gen_impl, mode=mode, fullgraph=False)
+
+    @torch.no_grad()
+    def warmup(self, groups: int | None = None):
+        """Run a throwaway stream on noise so every shape is compiled and cudnn has picked its algorithms."""
+        cfg = self.cfg
+        n = groups or (cfg.sink + cfg.window + 3)
+        self.reset()
+        g = torch.Generator().manual_seed(1)
+        for i in range(n):
+            self.step(torch.rand(1 if i == 0 else 4 * cfg.chunk, 3, cfg.height, cfg.width, generator=g))
+        self.reset()
+
+    def _text_ctx(self, text):
+        """The text cache for the layers that run."""
+        return [text[0][i] for i in self.layer_ids], [text[1][i] for i in self.layer_ids]
+
     def _context(self, text, slots_hist: list[int]):
         """Per-layer context keys/values: text cache followed by the rotated history cache."""
-        ks, vs, L = text
+        ks, vs = self._text_ctx(text)
         if not self.hist.k:
             return ks, vs
-        pos = self._positions(slots_hist, L)
+        pos = self._positions(slots_hist, text[2])
         cos, sin = self._rope(pos)                    # [M, 1, hd]
         cos, sin = cos.transpose(0, 1), sin.transpose(0, 1)   # [1, M, hd]
         out_k, out_v = [], []
-        for i in range(len(ks)):
-            hk = torch.cat([f[i] for f in self.hist.k], 1)
-            hv = torch.cat([f[i] for f in self.hist.v], 1)
-            out_k.append(torch.cat([ks[i], self._rot(hk, cos, sin)], 1)); out_v.append(torch.cat([vs[i], hv], 1))
+        for j in range(len(ks)):
+            hk = torch.cat([f[j] for f in self.hist.k], 1)
+            hv = torch.cat([f[j] for f in self.hist.v], 1)
+            out_k.append(torch.cat([ks[j], self._rot(hk, cos, sin)], 1)); out_v.append(torch.cat([vs[j], hv], 1))
         return out_k, out_v
 
     def _slots(self) -> tuple[list[int], int]:
@@ -380,6 +435,9 @@ class CosmosStream:
             guidance = cfg.key_guidance
         else:
             sig = list(cfg.sigmas) if cfg.sigmas else flow_sigmas(cfg.steps, cfg.strength if z_in is not None else 1.0, cfg.shift)
+            if cfg.motion_noise > 0 and z_in is not None and self._prev_cam is not None and not cfg.sigmas:
+                d = min(1.0, (z_in[:, :1] - self._prev_cam).pow(2).mean().sqrt().item() / 0.5)   # camera latent change
+                sig = flow_sigmas(cfg.steps, max(0.05, cfg.strength - cfg.motion_noise * d), cfg.shift)
         use_neg = self._text_neg is not None and guidance != 1.0
         shape = (self.zc, n_new, cfg.height // 16, cfg.width // 16)
         eps = self._noise(shape)
@@ -403,7 +461,7 @@ class CosmosStream:
 
         exact = cfg.cache == "exact"
         if exact:
-            ctx = (self._text[0], self._text[1]); ctx_neg = (self._text_neg[0], self._text_neg[1]) if use_neg else None
+            ctx = self._text_ctx(self._text); ctx_neg = self._text_ctx(self._text_neg) if use_neg else None
             clean = torch.cat(self.hist.latents, 0) if self.hist.latents else x[:0]
             pos = self._positions(slots_hist + slots_new, L)
             pos_neg = self._positions(slots_hist + slots_new, self._text_neg[2]) if use_neg else None
@@ -468,7 +526,13 @@ class CosmosStream:
             if self._pending is None or self._pending.shape[1] < need:
                 return None, tm
             z_in, self._pending = self._pending[:, :need], (self._pending[:, need:] if self._pending.shape[1] > need else None)
-        z = self.denoise_latent(z_in, tm)
+        if (self.cfg.skip_static > 0 and z_in is not None and self._prev_out is not None and self._last_cam is not None
+                and z_in.shape == self._last_cam.shape and (z_in - self._last_cam).pow(2).mean().sqrt().item() < self.cfg.skip_static):
+            z = self._prev_out; tm.skipped = True      # nothing moved: repeat the last output, keep the history as it is
+        else:
+            if z_in is not None:
+                self._last_cam = z_in
+            z = self.denoise_latent(z_in, tm)
         self._sync(); t2 = time.perf_counter()
         out = self.decode_latent(z)
         self._sync(); t3 = time.perf_counter()

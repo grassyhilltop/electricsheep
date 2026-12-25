@@ -1,19 +1,28 @@
 #!/bin/zsh
 # Double-click: Electric Sheep, live Cosmos 3 on this Mac.
-#   webcam -> TAEHV encoder -> Cosmos3-Edge generation tower (MLX), 1 latent = 4 frames at a time -> TAEHV decoder
-#   -> the studio page at http://127.0.0.1:8790 (camera, prompt/style, strength, steps, keyframe, size).
+#   webcam -> TAEHV encoder -> Cosmos3-Edge generation tower (MLX, on the GPU) -> TAEHV decoder
+#   -> the studio page at http://127.0.0.1:8790 (camera, style, strength, steps, size).
+# If weights/edge_student.safetensors is in this repository (the distilled student), it is used: ONE pass of the
+# transformer per 4 frames. Without it the plain model runs with 2 steps and a keyframe.
 # First run: makes a Python environment in this repository (.venv) and downloads the weights (about 6.8 GB, not
 # gated) to ~/devlocal/models/nvidia/Cosmos3-Edge. Later runs start in about 20 s.
-#   ENGINE=torch ./Electric-Sheep.command     PyTorch on MPS instead of MLX (slower; the fallback)
-#   DTYPE=fp32  ./Electric-Sheep.command      full precision (slower, if half precision ever misbehaves)
-#   SIZE=832x480 ./Electric-Sheep.command     start at 480p (default 448x256)
+#   SIZE=832x480 ./Electric-Sheep.command      start at 480p (default 448x256; 320x192 is the fastest)
+#   STEPS=2 ./Electric-Sheep.command           two steps per frame group (default 1 with the student)
+#   CACHE=replay ./Electric-Sheep.command      steadier: one extra pass per frame group
+#   LORA=weights/edge_student_pruned16.safetensors ./Electric-Sheep.command    the pruned student: 16 of 28 layers
+#   LORA= ./Electric-Sheep.command             the plain model, no student
+#   ENGINE=torch ./Electric-Sheep.command      PyTorch on MPS instead of MLX (slower; the fallback)
+#   DTYPE=fp32  ./Electric-Sheep.command       full precision (slower, if half precision ever misbehaves)
 #   Extra arguments go to cosmos_stream.server. Stop with Ctrl-C. Run one GPU app at a time.
+# Needs macOS 26.2 or later for the M5 GPU's neural accelerators to be used by MLX.
 setopt null_glob
 ROOT=${0:A:h:h}
 MODELS=${MODELS:-$HOME/devlocal/models}
 EDGE=$MODELS/nvidia/Cosmos3-Edge
 TAE=$MODELS/madebyollin/taehv
 ENGINE=${ENGINE:-mlx}; SIZE=${SIZE:-448x256}; PORT=${PORT:-8790}
+LORA=${LORA-weights/edge_student.safetensors}
+if [[ -n $LORA && -f $ROOT/$LORA ]]; then STEPS=${STEPS:-1}; else STEPS=${STEPS:-2}; fi
 cd "$ROOT"
 echo "Electric Sheep: Cosmos3-Edge, engine $ENGINE, $SIZE, http://127.0.0.1:$PORT"
 
@@ -42,6 +51,6 @@ echo "Camera: the first time, macOS asks whether your browser may use the camera
 echo "Loading the model takes about 20 s; the page opens when it is ready. Ctrl-C stops."
 ( for i in {1..180}; do sleep 1; curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && { open "http://127.0.0.1:$PORT/"; break; }; done ) &
 .venv/bin/python -m cosmos_stream.server --engine "$ENGINE" --model "$EDGE" --taehv "$TAE" --port "$PORT" \
-  --width ${SIZE%x*} --height ${SIZE#*x} ${DTYPE:+--dtype $DTYPE} "$@"
+  --width ${SIZE%x*} --height ${SIZE#*x} --steps $STEPS --lora "${LORA:+$ROOT/$LORA}" ${CACHE:+--cache $CACHE} ${DTYPE:+--dtype $DTYPE} "$@"
 rc=$?; [[ $rc -ne 0 ]] && echo "The server stopped with code $rc (the error is printed above)."
 echo; read -k1 "?Stopped. Press any key to close."

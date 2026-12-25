@@ -20,6 +20,7 @@ ap.add_argument("--taehv", required=True)
 ap.add_argument("--model", default=None, help="a real checkpoint directory instead of the small random model")
 ap.add_argument("--dtype", default="fp32")
 ap.add_argument("--no-compile", action="store_true")
+ap.add_argument("--student", action="store_true", help="test a pruned student with a merged adapter")
 args = ap.parse_args()
 
 from diffusers import Cosmos3OmniTransformer
@@ -49,9 +50,29 @@ else:
     tr.save_pretrained(model_dir / "transformer")
 
 cfg = dict(width=128, height=64, steps=3, strength=0.7, window=2, sink=1, key_steps=3, key_guidance=2.0, guidance=1.5, feedback=0.4)
+lora = None
+if args.student:      # a pruned, adapter-merged, 2-step student as the distillation produces it
+    from safetensors.torch import save_file
+    n_layers = json.loads((model_dir / "transformer" / "config.json").read_text())["num_hidden_layers"]
+    keep = [i for i in range(n_layers) if i % 3 != 1]
+    c = json.loads((model_dir / "transformer" / "config.json").read_text())
+    H, I, kv = c["hidden_size"], c["intermediate_size"], c["num_key_value_heads"] * c["head_dim"]
+    shapes = {"self_attn.add_q_proj": (c["num_attention_heads"] * c["head_dim"], H), "self_attn.add_k_proj": (kv, H), "self_attn.add_v_proj": (kv, H),
+              "self_attn.to_add_out": (H, c["num_attention_heads"] * c["head_dim"]), "mlp_moe_gen.up_proj": (I, H), "mlp_moe_gen.down_proj": (H, I)}
+    g = torch.Generator().manual_seed(3); sd = {}
+    for i in keep:
+        for n, (o, inp) in shapes.items():
+            sd[f"layers.{i}.{n}.lora_A"] = (torch.randn(4, inp, generator=g) * 0.05).half()
+            sd[f"layers.{i}.{n}.lora_B"] = (torch.randn(o, 4, generator=g) * 0.05).half()
+    lora = str(Path(tempfile.mkdtemp(prefix="lora_")) / "student.safetensors")
+    meta = {"sigmas_1step": [0.75], "sigmas_2step": [0.75, 0.35], "sampler": "renoise", "window": 2, "sink": 1, "layers": keep}
+    save_file(sd, lora, metadata={"electric_sheep": json.dumps(meta)})
+    cfg = dict(width=128, height=64, sigmas=[0.75, 0.35], sampler="euler", window=2, sink=1, cache="last_step", layers=keep, motion_noise=0.0)
 tdtype = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}[args.dtype]
-te = CosmosStream(str(model_dir), args.taehv, StreamConfig(**cfg), device="cuda" if torch.cuda.is_available() else "cpu", dtype=tdtype)
-me = CosmosStreamMLX(str(model_dir), args.taehv, StreamConfig(**cfg), dtype=args.dtype, compile=not args.no_compile)
+te = CosmosStream(str(model_dir), args.taehv, StreamConfig(**cfg), device="cuda" if torch.cuda.is_available() else "cpu", dtype=tdtype, lora=lora)
+me = CosmosStreamMLX(str(model_dir), args.taehv, StreamConfig(**cfg), dtype=args.dtype, compile=not args.no_compile, lora=lora)
+if lora:
+    assert te.lora_meta == me.lora_meta and te.lora_meta["layers"] == keep
 prompt, negative = "A cat walks across a lawn, watercolor painting", "blurry, flickering"
 te.set_prompt(prompt, negative); me.set_prompt(prompt, negative)
 
@@ -63,7 +84,7 @@ def rel(a, b):
 
 tn = lambda t: t.detach().float().cpu().numpy()
 mn = lambda a: np.array(a.astype(mx.float32))
-res = {"dtype": args.dtype, "model": "real" if args.model else "small random", "text_tokens": te._text[2]}
+res = {"dtype": args.dtype, "model": "real" if args.model else "small random", "variant": "pruned student with adapter" if args.student else "full", "text_tokens": te._text[2]}
 assert te._text[2] == me._text[2]
 res["text_tower_keys_rel_err"] = max(rel(tn(a), mn(b)) for a, b in zip(te._text[0], me._text[0]))
 res["text_tower_values_rel_err"] = max(rel(tn(a), mn(b)) for a, b in zip(te._text[1], me._text[1]))

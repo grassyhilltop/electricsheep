@@ -38,10 +38,12 @@ from aiohttp import WSMsgType, web
 ROOT = Path(__file__).resolve().parents[1]
 EDITABLE = {"steps": int, "strength": float, "shift": float, "window": int, "sink": int, "cache": str, "guidance": float,
             "noise": str, "feedback": float, "feedback_mode": str, "seed": int, "chunk": int, "key_steps": int, "key_strength": float,
-            "key_guidance": float, "sampler": str, "width": int, "height": int, "fps": float}
+            "key_guidance": float, "sampler": str, "width": int, "height": int, "fps": float, "skip_static": float,
+            "motion_noise": float}
 LIMITS = {"steps": (1, 30), "strength": (0.05, 1.0), "shift": (0.5, 20.0), "window": (0, 16), "sink": (0, 4),
           "guidance": (1.0, 10.0), "feedback": (0.0, 0.9), "chunk": (1, 4), "key_steps": (0, 40), "key_strength": (0.05, 1.0),
-          "key_guidance": (1.0, 10.0), "width": (192, 1280), "height": (192, 1280), "fps": (4.0, 60.0)}
+          "key_guidance": (1.0, 10.0), "width": (192, 1280), "height": (192, 1280), "fps": (4.0, 60.0),
+          "skip_static": (0.0, 1.0), "motion_noise": (0.0, 0.5)}
 CHOICES = {"feedback_mode": ("delta", "blend"), "cache": ("replay", "last_step", "exact"), "noise": ("fresh", "fixed"), "sampler": ("euler", "renoise")}
 
 
@@ -130,6 +132,7 @@ class Session:
         prompt = msg.get("prompt") if isinstance(msg.get("prompt"), str) else None
         if prompt is not None and prompt.strip()[:6000] != self.prompt_text:
             self.prompt_text = prompt.strip()[:6000]; reprompt = True
+        student_sigmas(cfg, getattr(self.engine, "lora_meta", {}))
         if reprompt:
             self.apply_prompt(self.prompt_text or None)
         if reset or msg.get("reset"):
@@ -238,6 +241,7 @@ def info(app) -> dict:
     eng = s.engine
     return {"name": "electric-sheep", "model": app["args"].model_name, "engine": app["args"].engine, "device": str(eng.device),
             "dtype": str(eng.dtype).replace("torch.", ""), "busy": app["busy"], "config": s.public_config(),
+            "student": bool(getattr(eng, "lora_meta", {})), "layers": len(getattr(eng, "layer_ids", [])) or None,
             "styles": app["styles"], "token_required": bool(app["token"])}
 
 
@@ -322,20 +326,44 @@ async def index(request):
     return web.FileResponse(ROOT / "docs" / "studio.html")
 
 
+def student_sigmas(cfg, meta: dict):
+    """With a distilled adapter loaded, 1 or 2 steps use the noise levels it was trained at (the Strength slider moves
+    the first one); 3 or more fall back to the plain schedule."""
+    if not meta:
+        return
+    if cfg.steps <= 2:
+        cfg.sigmas = [cfg.strength] + ([meta["sigmas_2step"][1]] if cfg.steps == 2 else [])
+        cfg.sampler = meta.get("sampler", "renoise")
+    else:
+        cfg.sigmas, cfg.sampler = None, "euler"
+
+
 def build_engine(args):
     from .engine import StreamConfig
     cfg = StreamConfig(width=args.width, height=args.height, steps=args.steps, strength=args.strength, chunk=args.chunk,
                        feedback=args.feedback, key_steps=args.key_steps, key_strength=args.key_strength,
-                       key_guidance=args.key_guidance, fps=args.fps)
+                       key_guidance=args.key_guidance, fps=args.fps, skip_static=args.skip_static, motion_noise=args.motion_noise)
     if args.engine == "mock":
-        return MockEngine(cfg)
+        eng = MockEngine(cfg); eng.lora_meta = {}
+        return eng
+    lora = args.lora if (args.lora and Path(args.lora).exists()) else None
     if args.engine == "mlx":
         from .mlx_engine import CosmosStreamMLX
-        return CosmosStreamMLX(args.model, args.taehv, cfg, dtype=args.dtype)
-    import torch
-    from .engine import CosmosStream
-    dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, None: None}[args.dtype]
-    return CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype)
+        eng = CosmosStreamMLX(args.model, args.taehv, cfg, dtype=args.dtype, lora=lora)
+    else:
+        import torch
+        from .engine import CosmosStream
+        dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, None: None}[args.dtype]
+        eng = CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, lora=lora)
+    if eng.lora_meta:        # a distilled student: its noise levels, short window, pruned layers, one pass per frame group
+        from .lora import apply_meta
+        apply_meta(cfg, eng.lora_meta, steps=min(args.steps, 2), cache=args.cache)
+        cfg.strength = cfg.sigmas[0]; cfg.steps = len(cfg.sigmas)
+    else:
+        cfg.cache = "replay" if args.cache == "last_step" and not args.fast else args.cache
+    if args.compile and hasattr(eng, "compile"):
+        eng.compile()
+    return eng
 
 
 def main():
@@ -352,6 +380,13 @@ def main():
     ap.add_argument("--jpeg-quality", type=int, default=80)
     ap.add_argument("--width", type=int, default=448); ap.add_argument("--height", type=int, default=256)
     ap.add_argument("--fps", type=float, default=24.0)
+    ap.add_argument("--lora", default=str(ROOT / "weights" / "edge_student.safetensors"),
+                    help="distilled adapter; used if the file exists (pass '' to run the plain model)")
+    ap.add_argument("--cache", default="last_step", choices=("last_step", "replay", "exact"),
+                    help="with the student: last_step = one pass per frame group, replay = two (steadier)")
+    ap.add_argument("--fast", action="store_true", help="without a student: 1 step, no extra cache pass, short window")
+    ap.add_argument("--compile", action="store_true", help="torch.compile the pass (CUDA: records CUDA graphs)")
+    ap.add_argument("--skip-static", type=float, default=0.0); ap.add_argument("--motion-noise", type=float, default=0.0)
     ap.add_argument("--steps", type=int, default=4); ap.add_argument("--strength", type=float, default=0.55)
     ap.add_argument("--feedback", type=float, default=0.3)
     ap.add_argument("--chunk", type=int, default=1)
@@ -371,10 +406,14 @@ def main():
 
     from .prompts import STYLES
     t0 = time.time(); engine = build_engine(args)
+    if args.fast and not engine.lora_meta and args.engine != "mock":
+        c = engine.cfg; c.steps, c.strength, c.cache, c.window, c.key_steps, c.feedback = 1, 0.5, "last_step", 2, 0, 0.0
     print(f"engine {args.engine} ready on {engine.device} in {time.time() - t0:.1f}s", flush=True)
     app = web.Application(middlewares=[cors], client_max_size=8 * 2**20)
     app["args"], app["token"], app["busy"], app["styles"] = args, token, False, list(STYLES)
     app["session"] = Session(engine, args)
+    if hasattr(engine, "warmup") and (args.compile or args.engine == "mlx"):
+        t0 = time.time(); engine.warmup(); print(f"warmed up in {time.time() - t0:.1f}s", flush=True)
     app.router.add_get("/", index); app.router.add_get("/health", health); app.router.add_get("/ws", ws_handler)
     app.router.add_route("OPTIONS", "/{tail:.*}", health)
     app.router.add_static("/", ROOT / "docs", show_index=False)

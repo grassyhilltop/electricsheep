@@ -1,0 +1,44 @@
+[
+ {
+  "name": "256p_student_1pass",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "fps": 24,
+  "group": "eval_256p",
+  "student": 1
+ },
+ {
+  "name": "256p_student_1step_replay",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "fps": 24,
+  "group": "eval_256p",
+  "student": 1,
+  "cache": "replay"
+ },
+ {
+  "name": "256p_student_2step",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "fps": 24,
+  "group": "eval_256p",
+  "student": 2
+ },
+ {
+  "name": "256p_student_2step_replay",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "fps": 24,
+  "group": "eval_256p",
+  "student": 2,
+  "cache": "replay"
+ }
+]

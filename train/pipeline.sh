@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The distillation pipeline on a GPU VM, one stage at a time, each logging to /content/out/status.log:
+#   bash train/pipeline.sh speed | clips | grid | teacher | distill | pruned | eval | pack
+# Run detached (cloud/cx.sh bg ...). Every stage is resumable: finished clips and teacher records are skipped.
+set -uo pipefail
+ES=${ES:-/content/es}; OUT=/content/out; DATA=/content/data; mkdir -p "$OUT" "$DATA"
+log() { echo "$(date -u +%FT%TZ) pipe: $*" >> "$OUT/status.log"; }
+beat() { while true; do touch /content/heartbeat; sleep 120; done; }      # a working VM is not idle
+beat & BEAT=$!; trap 'kill $BEAT 2>/dev/null' EXIT
+MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
+P_TEACH=${P_TEACH:-$(( MEM > 60000 ? 6 : (MEM > 30000 ? 4 : 2) ))}; P_CLIP=${P_CLIP:-$(( MEM > 60000 ? 4 : (MEM > 30000 ? 3 : 1) ))}
+NCLIPS=${NCLIPS:-32}; FRAMES=${FRAMES:-41}; TFRAMES=${TFRAMES:-37}; STYLES=${STYLES:-anime,pixar,comic,clay}
+HOLD=${HOLD:-clip_000,clip_001}; ITERS=${ITERS:-4000}
+L16=${L16:-0,1,2,3,5,7,9,11,13,15,17,19,21,23,25,27}
+cd "$ES"
+case ${1:-} in
+  speed)
+    log "speed start"
+    python3 bench/stream_bench.py --video /content/clips/webcam_person.mp4 --frames 81 --out $OUT/speed --sweep bench/sweeps/speed.json --save-video 0 --tag _eager > $OUT/speed_eager.log 2>&1
+    python3 bench/stream_bench.py --video /content/clips/webcam_person.mp4 --frames 81 --out $OUT/speed --sweep bench/sweeps/speed.json --save-video 0 --tag _compiled --compile > $OUT/speed_compiled.log 2>&1
+    log "speed done" ;;
+  clips)
+    log "clips start ($P_CLIP procs)"
+    for k in $(seq 0 $((P_CLIP - 1))); do python3 train/make_clips.py --out $DATA/clips --n $NCLIPS --frames $FRAMES --steps ${CLIP_STEPS:-16} --shard $k/$P_CLIP > $OUT/clips_$k.log 2>&1 & done; wait
+    log "clips done: $(ls $DATA/clips/*.mp4 2>/dev/null | wc -l)" ;;
+  grid)
+    python3 train/make_teacher.py --clips $DATA/clips --out $OUT/grid --grid --sizes "${GRID_SIZE:-832x480}" --styles "${GRID_STYLES:-anime,pixar,comic,clay,watercolor,pencil,oil,cyberpunk}" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} > $OUT/grid.log 2>&1
+    log "grid done" ;;
+  teacher)
+    log "teacher start ($P_TEACH procs, styles $STYLES)"
+    for k in $(seq 0 $((P_TEACH - 1))); do python3 train/make_teacher.py --clips $DATA/clips --out $DATA/teacher --frames $TFRAMES --styles "$STYLES" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} --sizes "${SIZES:-448x256,832x480}" --styles-per-clip ${SPC:-2} --shard $k/$P_TEACH > $OUT/teacher_$k.log 2>&1 & done; wait
+    log "teacher done: $(ls $DATA/teacher/*.npz 2>/dev/null | wc -l) records" ;;
+  distill)
+    log "distill full start"
+    python3 train/distill.py --data $DATA/teacher --out $OUT/lora/full.safetensors --iters $ITERS --holdout "$HOLD" ${SIZES:+--sizes "$SIZES"} ${DISTILL_ARGS:-} > $OUT/distill_full.log 2>&1
+    log "distill full done: $(tail -2 $OUT/distill_full.log | head -1 | cut -c1-80)" ;;
+  pruned)
+    log "distill pruned start"
+    python3 train/distill.py --data $DATA/teacher --out $OUT/lora/pruned16.safetensors --iters $ITERS --layers "$L16" --holdout "$HOLD" ${SIZES:+--sizes "$SIZES"} ${DISTILL_ARGS:-} > $OUT/distill_pruned.log 2>&1
+    log "distill pruned done: $(tail -2 $OUT/distill_pruned.log | head -1 | cut -c1-80)" ;;
+  eval)
+    log "eval start"
+    for clip in ${EVAL_CLIPS:-/content/clips/webcam_person.mp4 /content/clips/webcam_desk.mp4}; do
+      n=$(basename $clip .mp4)
+      python3 bench/stream_bench.py --video $clip --frames 97 --out $OUT/eval_$n --sweep bench/sweeps/eval_base${SWEEP_SUFFIX:-}.json --tag _base${SWEEP_SUFFIX:-} > $OUT/eval_${n}_base.log 2>&1
+      for l in ${EVAL_LORAS:-full pruned16}; do
+        [ -f $OUT/lora/$l.safetensors ] && python3 bench/stream_bench.py --video $clip --frames 97 --out $OUT/eval_$n --sweep bench/sweeps/eval_student${SWEEP_SUFFIX:-}.json --lora $OUT/lora/$l.safetensors --tag _$l${SWEEP_SUFFIX:-} > $OUT/eval_${n}_$l.log 2>&1
+      done
+    done
+    log "eval done" ;;
+  pack)
+    cd $OUT && tar czf /content/pack.tgz --exclude='*.safetensors' speed eval_* grid lora/*.json *.log status.log 2>/dev/null; ls -la /content/pack.tgz ;;
+  *) echo "stage?"; exit 2 ;;
+esac

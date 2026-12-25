@@ -189,7 +189,7 @@ function play() {
   $('outStat').textContent = `${fps.toFixed(1)} fps`;
   const ms = S.ms || {};
   const can = S.msLatent ? 4 * S.groups / (S.msLatent / 1000) : 0;
-  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s` + (fps < 0.7 * can ? ' · the connection is the limit' : ''));
+  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s` + (fps < 0.7 * can ? (S.captureFps >= 29.5 && S.inflight.length < 6 ? ' · the camera rate is the limit' : ' · the connection is the limit') : ''));
   const gap = S.burstGap / Math.max(1, S.burstN);
   S.playTimer = setTimeout(play, Math.max(8, S.queue.length > S.burstN ? gap * 0.7 : gap));
 }
