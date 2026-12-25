@@ -1,84 +1,64 @@
 [
  {
-  "name": "480p_student_1pass",
+  "name": "pixar_student_1pass",
   "width": 832,
   "height": 480,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_480p",
+  "group": "pixar480",
   "student": 1
  },
  {
-  "name": "480p_student_1step_replay",
+  "name": "pixar_student_1step_replay",
   "width": 832,
   "height": 480,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_480p",
+  "group": "pixar480",
   "student": 1,
   "cache": "replay"
  },
  {
-  "name": "480p_student_2step",
-  "width": 832,
-  "height": 480,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
-  "fps": 24,
-  "group": "eval_480p",
-  "student": 2
- },
- {
-  "name": "480p_student_2step_replay",
-  "width": 832,
-  "height": 480,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
-  "fps": 24,
-  "group": "eval_480p",
-  "student": 2,
-  "cache": "replay"
- },
- {
-  "name": "student_pixar",
+  "name": "pixar_student_2step",
   "width": 832,
   "height": 480,
   "style": "pixar",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_styles",
+  "group": "pixar480",
+  "student": 2
+ },
+ {
+  "name": "anime_student_1pass",
+  "width": 832,
+  "height": 480,
+  "style": "anime",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "group": "anime480",
   "student": 1
  },
  {
-  "name": "student_comic",
+  "name": "anime_student_1step_replay",
   "width": 832,
   "height": 480,
-  "style": "comic",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "anime",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_styles",
-  "student": 1
+  "group": "anime480",
+  "student": 1,
+  "cache": "replay"
  },
  {
-  "name": "student_clay",
+  "name": "anime_student_2step",
   "width": 832,
   "height": 480,
-  "style": "clay",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "anime",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_styles",
-  "student": 1
- },
- {
-  "name": "student_watercolor",
-  "width": 832,
-  "height": 480,
-  "style": "watercolor",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
-  "fps": 24,
-  "group": "eval_styles",
-  "student": 1
+  "group": "anime480",
+  "student": 2
  }
 ]

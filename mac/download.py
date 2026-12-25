@@ -5,7 +5,8 @@ from pathlib import Path
 from huggingface_hub import snapshot_download
 
 edge, tae = Path(sys.argv[1]), Path(sys.argv[2])
-snapshot_download("nvidia/Cosmos3-Edge", local_dir=str(edge),
+repo = sys.argv[3] if len(sys.argv) > 3 else "nvidia/Cosmos3-Edge"      # or nvidia/Cosmos3-Nano-Sim-Transfer (32 GB)
+snapshot_download(repo, local_dir=str(edge),
                   allow_patterns=["transformer/*", "text_tokenizer/*", "vae/config.json", "model_index.json",
                                   "assets/negative_prompt.json", "LICENSE*", "README.md"])
 tae.mkdir(parents=True, exist_ok=True)

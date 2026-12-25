@@ -1,0 +1,22 @@
+[
+ {
+  "name": "student_448x256",
+  "width": 448,
+  "height": 256,
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1,
+  "group": "speed448"
+ },
+ {
+  "name": "student_832x480",
+  "width": 832,
+  "height": 480,
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1,
+  "group": "speed832"
+ }
+]

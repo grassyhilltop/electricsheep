@@ -15,27 +15,116 @@
 </header>
 
 <main class="page">
-  <h1>Can a Cosmos video model run in real time?</h1>
-  <p class="lede">Yes for speed, and it holds together from frame to frame. Restyling by prompt is the part that does not
-  survive the cut to a few steps. NVIDIA's Cosmos3-Edge, rebuilt as a streaming video-to-video model with the tricks of
-  StreamDiffusion and StreamDiffusionV2, runs at <b>15 to 35 fps on a Colab L4</b> against 1 fps for the stock pipeline.
-  An MLX engine for Apple Silicon is included and checked against the PyTorch one; its speed on a Mac is not measured yet.</p>
+  <h1>Real-time restyling of a camera or a 3D scene: two routes, measured</h1>
+  <p class="lede">Round two asked for the best balance of styling, steadiness and speed. There are now two engines behind the same
+  studio page. A <b>distilled Cosmos 3 student</b> makes 4 frames per transformer pass: fastest, steady, one mild look.
+  <b>SD-Turbo with a depth ControlNet and a memory of earlier frames</b> gives strong, prompt-controlled styling that is just as
+  steady, at lower frame rates. Neither has been run on the Mac yet; both have launchers.</p>
   <div class="cta">
     <a class="btn" href="studio.html">Open the studio</a>
     <a class="btn ghost" href="#run">Run it on a Mac or Colab</a>
-    <a class="btn ghost" href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb">Colab notebook</a>
+    <a class="btn ghost" href="https://github.com/grassyhilltop/electricsheep/blob/main/docs/RESEARCH.md">What was looked up</a>
   </div>
 
   <div class="kpis">
-    <div class="kpi"><b>24.6 fps</b><span>832 × 480, 2 steps, Colab L4 (stock pipeline: 1.0 fps)</span></div>
-    <div class="kpi"><b>41 fps</b><span>448 × 256, 1 step, Colab L4 (stock pipeline: 2.7 fps)</span></div>
-    <div class="kpi"><b>1.05</b><span>flicker ratio at 480p, 2 steps (1.0 = output changes as much as the camera)</span></div>
-    <div class="kpi"><b>7 × 10⁻⁷</b><span>relative error of the restructured forward pass against NVIDIA's reference</span></div>
+    <div class="kpi"><b>67 to 83 fps</b><span>Cosmos student, 448 × 256, one pass per 4 frames, Colab T4 (28 to 31 fps at 832 × 480)</span></div>
+    <div class="kpi"><b>50×</b><span>the student against its 20-step teacher on the same GPU (66.7 vs 1.28 fps)</span></div>
+    <div class="kpi"><b>22.8 → 2.5</b><span>warp error of SD-Turbo once fixed noise and the frame memory are added (the camera clip itself: 1.3)</span></div>
+    <div class="kpi"><b>2.5</b><span>warp error of the Cosmos student at 832 × 480: the two routes are equally steady</span></div>
   </div>
-  <p class="muted">All timings: one NVIDIA L4 (23 GB) on Colab, bfloat16, 24 Dec 2026, a 121-frame webcam-like clip, measured after the
-  context window is full. Larger GPUs were out of capacity. Every number is in <a href="https://github.com/grassyhilltop/electricsheep/tree/main/results">results/</a>.</p>
+  <p class="muted">Round two ran on a Colab T4 in half precision (25 Dec 2026): the only GPU Colab would allocate, and one session at a time.
+  Clips are 61 to 97 frames; the people in them were generated with Cosmos, so nobody real appears. Numbers are in
+  <a href="https://github.com/grassyhilltop/electricsheep/tree/main/results">results/</a>.</p>
 
-  <h2>What it looks like</h2>
+  <h2>Route A: a distilled Cosmos 3 student</h2>
+  <p>The plain model needs about 20 guided steps per frame group. A small adapter (46 MB, in the repository) was trained so that
+  <b>one pass</b> lands where the slow teacher lands. Top left: camera. Top right: the plain model given one pass. Bottom left: the
+  student, one pass. Bottom right: the teacher. The clip was not in the training set.</p>
+  <div class="vgrid">
+    <figure><video src="media/show_student_256.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:896/512"></video>
+      <figcaption><b>448 × 256 on a T4.</b> Plain model, one pass: 66.9 fps, unusable. Student, one pass: 66.7 fps. Teacher: 1.28 fps.</figcaption></figure>
+    <figure><video src="media/show_student_480.mp4" controls muted loop playsinline preload="metadata"></video>
+      <figcaption><b>832 × 480, student, one pass: 28 to 31 fps on a T4.</b> The adapter was trained at 448 × 256 only; it carries over to
+      larger sizes and looks best there.</figcaption></figure>
+  </div>
+  <ul>
+    <li><b>How it was trained.</b> 15 webcam-like clips generated with Cosmos, a teacher that denoises 3 frame groups jointly with 20 guided steps,
+      then 3,000 updates of a rank-32 adapter through the model's own short KV cache (one pinned frame + two recent). About 15 minutes on a T4.
+      On a held-out clip the student's one-pass result is 38% closer to the teacher than the plain model's (latent error 0.114 against 0.182).</li>
+    <li><b>The teacher had to be changed.</b> One frame group at a time makes a poor teacher even at 20 guided steps: frames after the first smear.
+      Letting the teacher look ahead across 3 groups fixed it. The student stays causal.</li>
+    <li><b>One pass is both fastest and best.</b> The extra cache pass that helped the plain model makes the student worse (it was not needed after training).</li>
+    <li><b>Limits.</b> The look is one mild "animated" restyle: changing the style prompt changes almost nothing, because the teacher itself only held
+      two looks. A 16-layer pruned student reaches 94 to 100 fps but faces smear; the full 28 layers are the default. 320 × 192 is too small for faces.</li>
+  </ul>
+
+  <h2>Route B: SD-Turbo with depth control and a memory</h2>
+  <p>The other direction: start from an image model with a strong style prior (the one Diffusion Studio already uses) and add what a video model has.
+  One UNet pass per camera frame, a depth ControlNet for structure, the <b>same noise every frame</b>, and a <b>feature bank</b>: every self-attention
+  layer also attends to the features of the first frame and of the previous frame. No training.</p>
+  <figure><video src="media/show_sd_memory.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:1536/384"></video>
+    <figcaption>Camera; SD-Turbo + depth frame by frame (a different person in every frame); with fixed noise and the memory; the same with an anime prompt.</figcaption></figure>
+  <div class="tablewrap"><table>
+    <tr><th>SD-Turbo at 512 × 512, one pass per frame</th><th class="num">Warp error</th><th class="num">Flicker</th><th class="num">fps on a T4</th></tr>
+    <tr><td>(the camera clip itself)</td><td class="num">1.3</td><td class="num">1.00</td><td class="num"></td></tr>
+    <tr><td>Plain image-to-image</td><td class="num">22.8</td><td class="num">6.60</td><td class="num">9.0</td></tr>
+    <tr><td>+ depth ControlNet</td><td class="num">20.5</td><td class="num">6.05</td><td class="num">6.4</td></tr>
+    <tr><td>+ fixed noise</td><td class="num">3.8</td><td class="num">1.37</td><td class="num">6.3</td></tr>
+    <tr><td>+ memory of the previous frame</td><td class="num">3.2</td><td class="num">1.21</td><td class="num">6.2</td></tr>
+    <tr><td>+ memory of the first and the previous frame</td><td class="num">2.9</td><td class="num">1.11</td><td class="num">6.0</td></tr>
+    <tr><td>+ memory in every attention layer</td><td class="num">2.5</td><td class="num">1.02</td><td class="num">5.3</td></tr>
+    <tr><td>Two passes per frame (more style)</td><td class="num">5.2</td><td class="num">1.58</td><td class="num">3.2</td></tr>
+  </table></div>
+  <p class="muted">Warp error: each output frame is moved along the camera clip's own optical flow and compared with the next output frame (0 to 255 scale).
+  It measures change that the camera did not cause. A T4 is slow for this model; Diffusion Studio's Core ML build runs the same UNet + ControlNet
+  in 47 ms on the M5 Max.</p>
+
+  <h2>Which route for what</h2>
+  <div class="tablewrap"><table>
+    <tr><th></th><th>Cosmos student</th><th>SD-Turbo + depth + memory</th><th>Cosmos3-Nano-Sim-Transfer</th></tr>
+    <tr><td>Styling</td><td>one mild look, prompt barely matters</td><td>strong, set by the prompt</td><td>generates from depth or edges + caption (untested here)</td></tr>
+    <tr><td>Steadiness (warp error)</td><td>2.5 at 480p, 3.0 at 352p</td><td>2.2 to 2.9</td><td>trained for it</td></tr>
+    <tr><td>Speed measured</td><td>28 to 83 fps on a T4</td><td>5 to 6 fps on a T4</td><td>NVIDIA: 14.6 fps on an H100</td></tr>
+    <tr><td>M5 Max, estimated</td><td>camera rate (30 fps) with room to spare at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480</td><td>12 to 14 fps in PyTorch; about 18 with a Core ML build</td><td>2.5 to 5 fps</td></tr>
+    <tr><td>Input</td><td>camera pixels</td><td>camera pixels + depth</td><td>depth, edges or segmentation only</td></tr>
+    <tr><td>State</td><td>trained, shipped, launcher</td><td>shipped, launcher</td><td>engine written and checked for mechanics; needs a 24 GB+ GPU to test</td></tr>
+  </table></div>
+  <p class="muted">Mac figures are arithmetic, not measurements: transformer cost per pass from parameter count and tokens, against a published
+  M5 Max MLX throughput of about 47 TFLOP/s, with a 1 to 3x allowance for small-batch inefficiency, plus the autoencoder. SD-Turbo's figure starts
+  from Diffusion Studio's own 47 and 59 ms. <code>mac/Benchmark.command</code> replaces the estimates with numbers.</p>
+
+  <h2>A 3D scene as the source</h2>
+  <p>The studio has a third source next to camera and clip: a small three.js world of primitives with a moving camera
+  (<a href="world.html">open it alone</a>). The engine keeps objects and geometry stable; the model only has to repaint.
+  With the SD-Turbo engine the scene's exact depth is sent beside the colour image, so nothing has to be estimated.</p>
+  <ul>
+    <li><b>Cosmos student:</b> holds the scene rock steady but repaints almost nothing: primitives stay primitives. It starts from the pixels, and flat-shaded
+      pixels are what it returns.</li>
+    <li><b>SD-Turbo with depth:</b> repaints freely from depth + prompt; fixed noise and the memory keep the result from changing frame to frame.
+      A first attempt failed for a mundane reason worth knowing: a depth render over the camera's whole near-to-far range is almost black, and the
+      ControlNet then invents a layout. The depth pass now uses a range that hugs the scene, and supplied depth is stretched to the full range.</li>
+    <li><b>Nano-Sim-Transfer</b> is NVIDIA's version of exactly this idea: it takes only depth, edges or segmentation plus a caption. Its engine is written
+      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included) and waits for a GPU large enough to test.</li>
+  </ul>
+
+  <h2>Speed work</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Measure (T4, 448 × 256 pass of the generation tower)</th><th class="num">ms</th></tr>
+    <tr><td>Eager PyTorch</td><td class="num">50 to 54</td></tr>
+    <tr><td><code>torch.compile</code> with CUDA graphs</td><td class="num">27.0</td></tr>
+    <tr><td>TensorRT 11.4 (Torch-TensorRT 2.15), attention written out by hand</td><td class="num">25.5</td></tr>
+  </table></div>
+  <ul>
+    <li>TensorRT and compile land together, as NVIDIA's own numbers for similar transformers predict. TensorRT's fused attention layer needs an Ampere-class
+      GPU or newer and refused the T4 until attention was written as matmul and softmax. Its remaining upside is FP8 on newer cards.</li>
+    <li>Whole stream, student at 448 × 256 on the T4: 49 to 67 fps eager, 83 fps compiled. At 832 × 480 the T4 is bound by arithmetic and compile adds little (28 to 31 fps).</li>
+    <li>Only one tower of Cosmos 3 works at a time, so <code>low_vram</code> keeps the other in CPU memory (Edge 3.5 GB on the GPU instead of 6.7; Nano 14 instead of 30).</li>
+    <li>On the Mac the transformer belongs on the GPU through MLX: the M5's per-core neural accelerators are used by MLX from macOS 26.2. The Neural Engine is not a fit
+      for a 1.4 B-parameter tower. Details and sources: <a href="https://github.com/grassyhilltop/electricsheep/blob/main/docs/RESEARCH.md">RESEARCH.md</a>.</li>
+  </ul>
+
+  <h2>Round one: the plain model at 1 to 4 steps</h2>
+  <p class="muted">Kept for the record: measured on an L4 before the student existed.</p>
   <p>Left: the camera (a clip generated with Cosmos itself, so no real person appears). Right: the stream, "anime" style.
   The first frame is a keyframe made with 20 guided steps; everything after uses the settings named.</p>
   <div class="vgrid">
@@ -57,7 +146,7 @@
   distilled model. NVIDIA has published a distilled, causal, 4-step Cosmos 3 (Cosmos3-Nano-Sim-Transfer), but for the 15 B-parameter Nano,
   which is too large for a Mac in real time. The same distillation applied to Edge is the missing piece.</div>
 
-  <h2>How it works</h2>
+  <h2>How the Cosmos engine works</h2>
   <p>Cosmos 3 is two transformers sharing attention: a causal text tower and a generation tower for video latents. The stock
   pipeline runs both over the prompt and every frame of the clip, twice per step for guidance, for 20 steps, then decodes with
   a 1.4 GB VAE. The stream engine keeps the weights and changes the schedule of work:</p>
@@ -72,7 +161,7 @@
     <tr><td>Structured prompts</td><td>the model card</td><td>Cosmos 3 was trained on JSON captions. A scene sentence and a style preset are wrapped into that schema.</td></tr>
   </table></div>
 
-  <h2 id="numbers">Numbers</h2>
+  <h2 id="numbers">Round-one numbers (L4)</h2>
   <h3>Frames per second on a Colab L4, by setting</h3>
   <div class="bars" role="img" aria-label="Bar chart of frames per second by setting">
     <div class="barrow"><span>480p stock, 20 steps, guided</span><div class="track"><div class="fill ref" style="width:2.5%"></div></div><span class="v">1.0</span></div>
@@ -126,21 +215,25 @@
   <h3>On a Mac (Apple Silicon)</h3>
   <pre><code>git clone https://github.com/grassyhilltop/electricsheep ~/devlocal/electricsheep
 open ~/devlocal/electricsheep/mac</code></pre>
-  <p>Double-click <code>Electric-Sheep.command</code>. The first run makes a Python environment and, after asking, downloads the
-  weights (6.8 GB, not gated) to <code>~/devlocal/models/nvidia/Cosmos3-Edge</code>. It then opens the studio at
-  <code>http://127.0.0.1:8790</code> with your camera. <code>Benchmark.command</code> times five settings on the demo clip and
-  writes <code>results/mac_bench.json</code>; that file is the measurement this project still lacks.</p>
-  <p class="muted">The Mac path is checked for correctness on Linux (MLX runs there too) but has not been run on a Mac. A first-run
-  error is possible; <code>ENGINE=torch</code> in front of the launcher switches to PyTorch on MPS as a fallback.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Double-click</th><th>What runs</th><th>Download on first run</th></tr>
+    <tr><td><code>Electric-Sheep.command</code></td><td>Cosmos student on MLX, one pass per 4 frames, 448 × 256 (<code>SIZE=640x352</code> or <code>832x480</code> for larger)</td><td>6.8 GB, not gated, after asking</td></tr>
+    <tr><td><code>Electric-Sheep-SD.command</code></td><td>SD-Turbo + depth ControlNet + memory, PyTorch on the Mac GPU, 512 × 512</td><td>about 4.5 GB; Diffusion Studio's Hugging Face cache is reused if present</td></tr>
+    <tr><td><code>Electric-Sheep-Nano.command</code></td><td>Cosmos3-Nano-Sim-Transfer on MLX: depth or edges in, generated video out</td><td>32 GB, after asking. Untested with real weights.</td></tr>
+    <tr><td><code>Benchmark.command</code></td><td>times the Cosmos student, the pruned student and the plain model on the demo clip; writes <code>results/mac_bench.json</code></td><td></td></tr>
+  </table></div>
+  <p>Each opens the studio at <code>http://127.0.0.1:8790</code>. Sources there: camera, the 3D scene, a demo clip, or a video file.</p>
+  <p class="muted">None of the Mac paths has been run on a Mac. The engines are checked on Linux (MLX runs there too) and the launchers are shell scripts
+  read carefully but not executed; a first-run error is possible. <code>ENGINE=torch</code> in front of the first launcher switches from MLX to PyTorch.</p>
 
   <h3>From a Colab GPU</h3>
   <p>Open the <a href="https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb">notebook</a>,
-  choose a GPU runtime, run all cells, and click the link it prints. The link opens the <a href="studio.html">studio</a> connected to
+  choose a GPU runtime, run all cells, and click the link it prints. It opens the <a href="studio.html">studio</a> connected to
   that GPU through a Cloudflare tunnel; the address and token ride after the <code>#</code>, which browsers do not send to servers.
-  The notebook releases the GPU after 20 idle minutes.</p>
+  The notebook releases the GPU after 20 idle minutes. It serves the Cosmos student if the adapter is in the repository.</p>
   <figure><img src="media/studio_live.jpg" alt="The studio page showing a camera pane and a Cosmos output pane with timing statistics" loading="lazy">
-    <figcaption>The studio connected to the Colab L4 through the tunnel, driven by a recorded clip as a stand-in camera. The model ran at
-    25 fps; the page showed 3.4 fps and said so, because the test browser sat behind a slow proxy. Speed on a home connection is not measured.</figcaption></figure>
+    <figcaption>The studio connected to a Colab GPU through the tunnel in round one. The page reports the model's speed and what is limiting the stream:
+    the connection, the camera's 30 fps, or the model.</figcaption></figure>
 
   <h2>How it was checked</h2>
   <ul>
@@ -152,15 +245,16 @@ open ~/devlocal/electricsheep/mac</code></pre>
     <li><b>End to end.</b> Headless Chromium with a fake camera, through the tunnel to the Colab GPU and back.</li>
   </ul>
 
-  <h2>What would make it good</h2>
+  <h2>What is next</h2>
   <ol>
-    <li><b>Measure on the Mac.</b> Run <code>Benchmark.command</code>. My expectation, unmeasured: 256p at 2 steps lands near the 15 fps of
-      Diffusion Studio, and 480p is several times slower, because Apple GPUs will pay for the extra tokens where the L4 did not.</li>
-    <li><b>Distil Edge to a causal 4-step model.</b> NVIDIA's recipe for Nano (causal fine-tune, consistency distillation, then training on its
-      own outputs) is public in <code>nvidia/cosmos-framework</code>. This is the step that would bring back prompt-driven style at these speeds.</li>
-    <li><b>Feed structure, not pixels.</b> Cosmos3-Nano-Sim-Transfer takes an edge or depth video as control. Diffusion Studio already computes both;
-      a distilled Edge with that input would restyle while keeping geometry.</li>
-    <li><b>Cheaper passes on NVIDIA.</b> The L4 is overhead-bound, so compiling the pass and batching guidance into it should give a further gain.</li>
+    <li><b>Run the three launchers and <code>Benchmark.command</code> on the M5 Max.</b> Everything about Mac speed on this page is arithmetic until then.</li>
+    <li><b>Test Nano-Sim-Transfer on a 24 GB+ GPU</b> (Colab had none to give on 25 Dec), then feed it the 3D scene's depth. It is the model built for
+      "structure in, picture out" and comes distilled; expect a few frames a second on the Mac.</li>
+    <li><b>Put the memory into Diffusion Studio's Core ML graphs.</b> The feature bank is the piece that steadied SD-Turbo here; in Core ML it means exposing the
+      self-attention features as inputs and outputs of the fused graph.</li>
+    <li><b>A stronger Cosmos student.</b> More clips, training at 640 × 352, and a loss that does not average (distribution matching or an adversarial term) for 2 to 4 steps.
+      The style range is capped by the teacher, which only held two looks.</li>
+    <li><b>Time the student on an L4 or A100 with <code>--compile</code>;</b> round two only had a T4.</li>
   </ol>
 
   <h2>Where Diffusion Studio went</h2>
@@ -176,7 +270,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
       and <a href="https://github.com/ochyai/streamdiffusion-mac">streamdiffusion-mac</a>.</li>
     <li><a href="https://github.com/madebyollin/taehv">TAEHV</a> (taew2_2) for the tiny autoencoder; <a href="https://github.com/huggingface/diffusers">diffusers</a> for the reference implementation.</li>
   </ul>
-  <p class="muted">Colab compute for all of the above: 4.0 units (about US$0.40), one L4 for 1 h 25 min.</p>
+  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two on a T4 at about 1.2 units an hour. About US$0.10 a unit.</p>
 </main>
 </body>
 </html>

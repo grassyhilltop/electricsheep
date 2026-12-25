@@ -57,6 +57,8 @@ for p in eng.tr.parameters():
 params = add_lora(eng.tr, layer_ids, a.rank_attn, a.rank_mlp)
 n_train = sum(p.numel() for p in params)
 opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0, betas=(0.9, 0.99))
+# Half-precision weights (GPUs without bfloat16, e.g. a T4): scale the loss so small gradients do not underflow.
+scaler = torch.amp.GradScaler("cuda", enabled=eng.dtype == torch.float16 and eng.device.type == "cuda")
 steps_total = max(1, a.iters // a.accum)
 sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / 50) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(s, steps_total) / steps_total))))
 print(f"{len(records)} records, layers {len(layer_ids)}/{n_layers}, trainable {n_train / 1e6:.1f} M, device {eng.device} {eng.dtype}", flush=True)
@@ -76,8 +78,9 @@ while it < a.iters:
     eps = torch.from_numpy(rec["eps"].astype(np.float32)).to(eng.device)
     z_tea = torch.from_numpy(rec["z_out"].astype(np.float32)).to(eng.device)
     sigma0 = float(rec["strength"])
+    sigma_key = float(rec["key_strength"]) if "key_strength" in rec.files else sigma0     # the first latent's own level
     if meta is None:
-        meta = {"sigmas_1step": [sigma0], "sigmas_2step": [sigma0, a.sigma1], "sampler": "renoise", "window": a.window, "sink": a.sink,
+        meta = {"sigmas_1step": [sigma0], "sigmas_2step": [sigma0, a.sigma1], "key_sigma": sigma_key, "sampler": "renoise", "window": a.window, "sink": a.sink,
                 "layers": layer_ids if a.layers != "all" else None, "rank_attn": a.rank_attn, "rank_mlp": a.rank_mlp,
                 "teacher": {"steps": int(rec["steps"]), "guidance": float(rec["guidance"]), "strength": sigma0}, "base": "nvidia/Cosmos3-Edge"}
     two = random.random() < a.p_two
@@ -93,10 +96,11 @@ while it < a.iters:
         ctx = eng._context(eng._text, slots_hist)
         pos = eng._positions([slot_new], L)
         target = eng._patchify(z_tea[:, t:t + 1])
-        x = eng._patchify((1 - sigma0) * z_cam[:, t:t + 1] + sigma0 * eps[:, t:t + 1])
+        s0 = sigma_key if t == 0 else sigma0
+        x = eng._patchify((1 - s0) * z_cam[:, t:t + 1] + s0 * eps[:, t:t + 1])
         want = mode == "last_step" and not two
-        v, kv = eng._gen_impl(x, 0, sigma0, pos, ctx[0], ctx[1], want_kv=want)
-        x0 = x - sigma0 * v
+        v, kv = eng._gen_impl(x, 0, s0, pos, ctx[0], ctx[1], want_kv=want)
+        x0 = x - s0 * v
         loss = (x0 - target).pow(2).mean()
         if two:      # second step from the student's own first prediction, re-noised
             x1 = (1 - a.sigma1) * x0.detach() + a.sigma1 * torch.randn_like(x0)
@@ -104,7 +108,7 @@ while it < a.iters:
             x0b = x1 - a.sigma1 * v1
             loss = 0.5 * loss + (x0b - target).pow(2).mean()
             x0 = x0b
-        (loss / a.accum).backward()
+        scaler.scale(loss / a.accum).backward()
         with torch.no_grad():
             if mode == "replay":   # the student's own output becomes the history, slightly noised
                 h = x0.detach() + a.hist_noise * torch.randn_like(x0)
@@ -113,8 +117,9 @@ while it < a.iters:
         it += 1
         lv = loss.item(); ema = lv if ema is None else 0.98 * ema + 0.02 * lv
         if it % a.accum == 0:
+            scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(params, 1.0)
-            opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+            scaler.step(opt); scaler.update(); sched.step(); opt.zero_grad(set_to_none=True)
         if it % 100 == 0:
             log.append({"it": it, "loss": round(ema, 5), "lr": sched.get_last_lr()[0], "s": round(time.time() - t0, 1)})
             print(json.dumps(log[-1]), flush=True)

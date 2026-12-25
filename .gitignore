@@ -6,3 +6,4 @@ models/
 *.pth
 out/
 .DS_Store
+!weights/*.safetensors

@@ -21,6 +21,7 @@ ap.add_argument("--model", default=None, help="a real checkpoint directory inste
 ap.add_argument("--dtype", default="fp32")
 ap.add_argument("--no-compile", action="store_true")
 ap.add_argument("--student", action="store_true", help="test a pruned student with a merged adapter")
+ap.add_argument("--lora", default=None, help="a trained adapter to test with (uses its own settings, 2 steps)")
 args = ap.parse_args()
 
 from diffusers import Cosmos3OmniTransformer
@@ -68,11 +69,15 @@ if args.student:      # a pruned, adapter-merged, 2-step student as the distilla
     meta = {"sigmas_1step": [0.75], "sigmas_2step": [0.75, 0.35], "sampler": "renoise", "window": 2, "sink": 1, "layers": keep}
     save_file(sd, lora, metadata={"electric_sheep": json.dumps(meta)})
     cfg = dict(width=128, height=64, sigmas=[0.75, 0.35], sampler="euler", window=2, sink=1, cache="last_step", layers=keep, motion_noise=0.0)
+if args.lora:
+    from cosmos_stream.lora import read_meta
+    lora, m = args.lora, read_meta(args.lora); keep = m.get("layers")
+    cfg = dict(width=448, height=256, sigmas=list(m["sigmas_2step"]), sampler="euler", window=m["window"], sink=m["sink"], cache="last_step", layers=keep)
 tdtype = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}[args.dtype]
 te = CosmosStream(str(model_dir), args.taehv, StreamConfig(**cfg), device="cuda" if torch.cuda.is_available() else "cpu", dtype=tdtype, lora=lora)
 me = CosmosStreamMLX(str(model_dir), args.taehv, StreamConfig(**cfg), dtype=args.dtype, compile=not args.no_compile, lora=lora)
 if lora:
-    assert te.lora_meta == me.lora_meta and te.lora_meta["layers"] == keep
+    assert te.lora_meta == me.lora_meta and te.lora_meta.get("layers") == keep
 prompt, negative = "A cat walks across a lawn, watercolor painting", "blurry, flickering"
 te.set_prompt(prompt, negative); me.set_prompt(prompt, negative)
 
@@ -84,7 +89,7 @@ def rel(a, b):
 
 tn = lambda t: t.detach().float().cpu().numpy()
 mn = lambda a: np.array(a.astype(mx.float32))
-res = {"dtype": args.dtype, "model": "real" if args.model else "small random", "variant": "pruned student with adapter" if args.student else "full", "text_tokens": te._text[2]}
+res = {"dtype": args.dtype, "model": "real" if args.model else "small random", "variant": ("trained adapter " + Path(args.lora).name) if args.lora else ("pruned student with adapter" if args.student else "full"), "text_tokens": te._text[2]}
 assert te._text[2] == me._text[2]
 res["text_tower_keys_rel_err"] = max(rel(tn(a), mn(b)) for a, b in zip(te._text[0], me._text[0]))
 res["text_tower_values_rel_err"] = max(rel(tn(a), mn(b)) for a, b in zip(te._text[1], me._text[1]))

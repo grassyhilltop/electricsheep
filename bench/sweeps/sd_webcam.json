@@ -1,0 +1,234 @@
+[
+ {
+  "name": "sd_512_plain_img2img",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "control": "none",
+  "bank": "none",
+  "noise": "fresh",
+  "strength": 0.6
+ },
+ {
+  "name": "sd_512_depth",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "none",
+  "noise": "fresh",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_512_depth_fixednoise",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "none",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_512_depth_bank_prev",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_512_depth_bank_anchor_prev",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_512_depth_bank_all_layers",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8
+ },
+ {
+  "name": "sd_512_depth_bank_feedback",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "anchor+prev",
+  "strength": 0.8,
+  "feedback": 0.3
+ },
+ {
+  "name": "sd_512_depth_bank_s1.0",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "anchor+prev",
+  "strength": 1.0
+ },
+ {
+  "name": "sd_512_depth_bank_2step",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd512",
+  "bank": "anchor+prev",
+  "strength": 0.9,
+  "steps": 2
+ },
+ {
+  "name": "sd_640_plain_img2img",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "control": "none",
+  "bank": "none",
+  "noise": "fresh",
+  "strength": 0.6
+ },
+ {
+  "name": "sd_640_depth",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "none",
+  "noise": "fresh",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_640_depth_fixednoise",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "none",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_640_depth_bank_prev",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_640_depth_bank_anchor_prev",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_640_depth_bank_all_layers",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8
+ },
+ {
+  "name": "sd_640_depth_bank_feedback",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "anchor+prev",
+  "strength": 0.8,
+  "feedback": 0.3
+ },
+ {
+  "name": "sd_640_depth_bank_s1.0",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "anchor+prev",
+  "strength": 1.0
+ },
+ {
+  "name": "sd_640_depth_bank_2step",
+  "width": 640,
+  "height": 384,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "pixar",
+  "group": "sd640",
+  "bank": "anchor+prev",
+  "strength": 0.9,
+  "steps": 2
+ },
+ {
+  "name": "sd_style_anime",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "anime",
+  "group": "sdstyles",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_style_watercolor",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "watercolor",
+  "group": "sdstyles",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_style_clay",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "clay",
+  "group": "sdstyles",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ },
+ {
+  "name": "sd_style_cyberpunk",
+  "width": 512,
+  "height": 512,
+  "scene": "a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+  "style": "cyberpunk",
+  "group": "sdstyles",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ }
+]

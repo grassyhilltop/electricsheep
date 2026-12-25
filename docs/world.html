@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Electric Sheep: 3D world source</title>
+<style>body{margin:0;background:#111}canvas{display:block}</style></head>
+<body><canvas id="c" width="640" height="352"></canvas>
+<script type="module">
+import { createWorld } from './world.js';
+const q = new URLSearchParams(location.search);
+const w = Number(q.get('w') || 640), h = Number(q.get('h') || 352);
+const canvas = document.getElementById('c'); canvas.width = w; canvas.height = h;
+const world = createWorld(canvas, { width: w, height: h });
+world.depth = q.get('depth') === '1';
+window.renderWorld = t => world.render(t);            // deterministic stepping for recording
+if (!q.get('manual')) { const t0 = performance.now(); (function loop() { world.render((performance.now() - t0) / 1000); requestAnimationFrame(loop); })(); }
+window.worldReady = true;
+</script></body></html>

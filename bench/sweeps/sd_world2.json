@@ -1,0 +1,88 @@
+[
+ {
+  "name": "w_depth_fresh_noise",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "pixar",
+  "group": "world2",
+  "bank": "none",
+  "noise": "fresh",
+  "strength": 0.8
+ },
+ {
+  "name": "w_depth_fixed_noise",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "pixar",
+  "group": "world2",
+  "bank": "none",
+  "strength": 0.8
+ },
+ {
+  "name": "w_depth_bank",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "pixar",
+  "group": "world2",
+  "bank": "anchor+prev",
+  "strength": 0.8
+ },
+ {
+  "name": "w_depth_bank_all_layers",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "pixar",
+  "group": "world2",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8
+ },
+ {
+  "name": "w_depth_bank_s0.95",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "pixar",
+  "group": "world2",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.95
+ },
+ {
+  "name": "w_depth_bank_photo",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "photo",
+  "group": "world2",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.9
+ },
+ {
+  "name": "w_depth_bank_anime",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "anime",
+  "group": "world2",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.9
+ },
+ {
+  "name": "w_depth_bank_clay",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "style": "clay",
+  "group": "world2",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.9
+ }
+]

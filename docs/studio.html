@@ -40,7 +40,7 @@
 
     <fieldset>
       <legend>2. Source</legend>
-      <label>Input <select id="source"><option value="camera">Camera</option><option value="clip">Demo clip (no camera needed)</option><option value="file">Video file…</option></select></label>
+      <label>Input <select id="source"><option value="camera">Camera</option><option value="world">3D scene (three.js world)</option><option value="clip">Demo clip (no camera needed)</option><option value="file">Video file…</option></select></label>
       <label id="camRow">Camera <select id="camera"></select></label>
       <input type="file" id="file" accept="video/*" hidden>
       <div class="row"><button id="btnStart" class="primary" disabled>Start</button><button id="btnStop" disabled>Stop</button></div>
@@ -55,8 +55,14 @@
       <label>Steps per frame group <output id="oSteps"></output><input id="steps" type="range" min="1" max="12" step="1" value="4"></label>
       <label>Frame groups per pass <output id="oChunk"></output><input id="chunk" type="range" min="1" max="4" step="1" value="1"></label>
       <p class="hint">One group is 4 frames. More groups per pass is faster per frame but adds 4 frames of delay each.</p>
-      <label>Size <select id="size"><option value="448x256">448 × 256 (fastest)</option><option value="640x352">640 × 352</option><option value="832x480">832 × 480</option></select></label>
-      <details>
+      <label>Size <select id="size"><option value="448x256">448 × 256</option><option value="640x352">640 × 352</option><option value="832x480">832 × 480</option></select></label>
+      <div id="sdOnly" hidden>
+        <label>Depth control <output id="oControl"></output><input id="control_scale" type="range" min="0" max="1.5" step="0.1" value="1"></label>
+        <p class="hint">How strongly the estimated depth map fixes the layout. With it, Strength can go high without the scene moving.</p>
+        <label>Memory <select id="bank"><option value="anchor+prev">first frame + previous frame</option><option value="prev">previous frame</option><option value="anchor">first frame</option><option value="none">none (frame by frame)</option></select></label>
+        <p class="hint">Each frame also attends to features of earlier frames. This is what keeps the look from changing frame to frame.</p>
+      </div>
+      <details id="cosmosOnly">
         <summary>Keyframe and guidance</summary>
         <label>Keyframe steps <output id="oKeySteps"></output><input id="key_steps" type="range" min="0" max="30" step="1" value="20"></label>
         <label>Keyframe strength <output id="oKeyStrength"></output><input id="key_strength" type="range" min="0.3" max="0.95" step="0.05" value="0.7"></label>
@@ -80,9 +86,9 @@
 const $ = id => document.getElementById(id);
 const S = { ws: null, connected: false, running: false, stream: null, timer: null, queue: [], playTimer: null,
   lastBurst: 0, burstGap: 400, burstN: 4, shown: [], lat: [], msLatent: 0, captureFps: 12, info: null, rec: null, chunks: [],
-  inflight: [], groups: 1, skipped: 0 };
+  inflight: [], per: 4, skipped: 0 };
 const SLIDERS = [['strength', 'oStrength'], ['steps', 'oSteps'], ['chunk', 'oChunk'], ['key_steps', 'oKeySteps'],
-  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback']];
+  ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback'], ['control_scale', 'oControl']];
 SLIDERS.forEach(([i, o]) => { const f = () => { $(o).textContent = $(i).value; }; $(i).addEventListener('input', f); f(); });
 
 function say(msg) { $('stats').textContent = msg; }
@@ -130,6 +136,12 @@ function onText(m) {
     chip(`${m.info.model} · ${m.info.engine} · ${m.info.device}`, true);
     const st = $('style'); st.innerHTML = '';
     m.info.styles.forEach(s => { const o = document.createElement('option'); o.value = o.textContent = s; st.appendChild(o); });
+    const sd = m.info.engine === 'sd';
+    const nano = m.info.engine.startsWith('nano');
+    $('sdOnly').hidden = !sd; $('cosmosOnly').hidden = sd || nano; $('chunk').parentElement.hidden = sd || nano;
+    $('strength').parentElement.hidden = nano;       // Nano generates from noise: there is no camera-pixel start
+    $('steps').max = sd || nano ? 4 : 12;
+    if (m.info.sizes) { $('size').innerHTML = ''; m.info.sizes.forEach(z => { const o = document.createElement('option'); o.value = z; o.textContent = z.replace('x', ' × '); $('size').appendChild(o); }); }
     showConfig(m.info.config);
     ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = false);
     say('Connected. Choose a source and press Start.');
@@ -138,9 +150,9 @@ function onText(m) {
 }
 
 function showConfig(c) {
-  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback'].forEach(k => { if (k in c) { $(k).value = c[k]; } });
+  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback', 'control_scale'].forEach(k => { if (k in c) { $(k).value = c[k]; } });
   SLIDERS.forEach(([i, o]) => { $(o).textContent = $(i).value; });
-  ['cache', 'noise', 'style'].forEach(k => { if (c[k]) $(k).value = c[k]; });
+  ['cache', 'noise', 'style', 'bank'].forEach(k => { if (c[k]) $(k).value = c[k]; });
   if (c.scene) $('scene').value = c.scene;
   const size = `${c.width}x${c.height}`;
   if (![...$('size').options].some(o => o.value === size)) { const o = document.createElement('option'); o.value = o.textContent = size; $('size').appendChild(o); }
@@ -152,7 +164,8 @@ function applyConfig() {
   if (!S.connected) return;
   const [w, h] = $('size').value.split('x').map(Number);
   const m = { type: 'config', width: w, height: h, style: $('style').value, scene: $('scene').value, cache: $('cache').value, noise: $('noise').value };
-  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback'].forEach(k => { m[k] = Number($(k).value); });
+  ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback', 'control_scale'].forEach(k => { m[k] = Number($(k).value); });
+  m.bank = $('bank').value;
   S.ws.send(JSON.stringify(m)); S.queue.length = 0; S.inflight.length = 0; S.lat.length = 0;
 }
 
@@ -168,8 +181,8 @@ async function onFrame(buf) {
     if (S.lastBurst && head.latent > 2) S.burstGap = 0.6 * S.burstGap + 0.4 * Math.min(now - S.lastBurst, 3000);
     S.lastBurst = now; S.burstN = head.n; S.ms = head.ms; S.dropped = head.dropped;
     if (head.latent > 1) {          // not the keyframe: send the camera a little faster than the engine can take it
-      S.msLatent = head.ms.total; S.groups = Math.max(1, Math.round(head.n / 4));
-      S.captureFps = Math.max(4, Math.min(30, 4 * S.groups / (head.ms.total / 1000) * 1.1));
+      S.msLatent = head.ms.total; S.per = head.per || 4 * Math.max(1, Math.round(head.n / 4));
+      S.captureFps = Math.max(4, Math.min(30, S.per / (head.ms.total / 1000) * 1.1));
     }
   }
   S.queue.push({ bmp, t: head.t });
@@ -188,7 +201,7 @@ function play() {
   const lat = S.lat.slice().sort((a, b) => a - b)[S.lat.length >> 1];
   $('outStat').textContent = `${fps.toFixed(1)} fps`;
   const ms = S.ms || {};
-  const can = S.msLatent ? 4 * S.groups / (S.msLatent / 1000) : 0;
+  const can = S.msLatent ? S.per / (S.msLatent / 1000) : 0;
   say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s` + (fps < 0.7 * can ? (S.captureFps >= 29.5 && S.inflight.length < 6 ? ' · the camera rate is the limit' : ' · the connection is the limit') : ''));
   const gap = S.burstGap / Math.max(1, S.burstN);
   S.playTimer = setTimeout(play, Math.max(8, S.queue.length > S.burstN ? gap * 0.7 : gap));
@@ -212,14 +225,26 @@ async function startSource() {
       const dev = $('camera').value;
       S.stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: dev ? { exact: dev } : undefined, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
       v.srcObject = S.stream; v.removeAttribute('src'); listCameras();
+    } else if (src === 'world') {
+      /* A stable 3D world drives the model: the engine keeps objects and geometry consistent, the model restyles.
+         The SD-Turbo engine also gets the scene's exact depth, sent beside the colour image. */
+      if (!S.world) {
+        const { createWorld } = await import('./world.js');
+        S.worldCanvas = document.createElement('canvas'); S.worldCanvas.width = 640; S.worldCanvas.height = 384;
+        S.world = createWorld(S.worldCanvas, { width: 640, height: 384 }); S.sendCanvas = document.createElement('canvas');
+      }
+      S.worldT0 = performance.now(); v.srcObject = null; v.removeAttribute('src');
     } else if (src === 'clip') { v.srcObject = null; v.src = 'media/demo_input.mp4'; v.loop = true;
     } else {
       const f = $('file').files[0]; if (!f) { $('file').click(); return; }
       v.srcObject = null; v.src = URL.createObjectURL(f); v.loop = true;
     }
-    await v.play();
+    if (src !== 'world') await v.play();
   } catch (e) { fail(src === 'camera' ? 'The camera did not start: ' + e.message + '. Allow camera access for this page, or use the demo clip.' : 'The video did not start: ' + e.message); return; }
   S.running = true; $('btnStop').disabled = false; $('btnSnap').disabled = false; $('btnRec').disabled = false;
+  S.useWorld = src === 'world';
+  S.sbs = S.useWorld && S.info && (S.info.engine === 'sd' || S.info.engine.startsWith('nano'));
+  S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs }));
   S.ws.send(JSON.stringify({ type: 'reset' })); S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0;
   capture();
 }
@@ -227,16 +252,29 @@ async function startSource() {
 function capture() {
   if (!S.running) return;
   const v = $('video'), c = $('cin'), g = c.getContext('2d');
-  if (v.videoWidth && S.connected) {
-    const s = Math.max(c.width / v.videoWidth, c.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
-    g.save();
-    if ($('mirror').checked && $('source').value === 'camera') { g.translate(c.width, 0); g.scale(-1, 1); }
-    g.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); g.restore();
+  if ((S.useWorld || v.videoWidth) && S.connected) {
+    let sendFrom = c;
+    if (S.useWorld) {
+      const tw = (performance.now() - S.worldT0) / 1000, wc = S.worldCanvas;
+      const cover = (ctx, x0, W, H) => { const k = Math.max(W / wc.width, H / wc.height); ctx.drawImage(wc, x0 + (W - wc.width * k) / 2, (H - wc.height * k) / 2, wc.width * k, wc.height * k); };
+      S.world.depth = false; S.world.render(tw); g.clearRect(0, 0, c.width, c.height); cover(g, 0, c.width, c.height);
+      if (S.sbs) {                                   // colour | depth side by side
+        const sc = S.sendCanvas; sc.width = c.width * 2; sc.height = c.height; const sg = sc.getContext('2d');
+        sg.drawImage(c, 0, 0); S.world.depth = true; S.world.render(tw);
+        sg.save(); sg.beginPath(); sg.rect(c.width, 0, c.width, c.height); sg.clip(); cover(sg, c.width, c.width, c.height); sg.restore();
+        sendFrom = sc;
+      }
+    } else {
+      const s = Math.max(c.width / v.videoWidth, c.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+      g.save();
+      if ($('mirror').checked && $('source').value === 'camera') { g.translate(c.width, 0); g.scale(-1, 1); }
+      g.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); g.restore();
+    }
     const t = Date.now();
     /* Send only while the link keeps up: at most two passes' worth of frames unanswered, and little waiting in the socket. */
-    if (S.inflight.length < 8 * S.groups + 2 && S.ws.bufferedAmount < 200_000) {
+    if (S.inflight.length < Math.max(4, 2 * S.per + 2) && S.ws.bufferedAmount < 200_000) {
       S.inflight.push(t);
-      c.toBlob(async b => {
+      sendFrom.toBlob(async b => {
         if (!b || !S.connected) return;
         const body = new Uint8Array(8 + b.size); new DataView(body.buffer).setFloat64(0, t, true);
         body.set(new Uint8Array(await b.arrayBuffer()), 8); S.ws.send(body);
@@ -274,9 +312,10 @@ $('btnApply').onclick = applyConfig;
 $('btnKey').onclick = () => { if (S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; } };
 $('btnSnap').onclick = snapshot; $('btnRec').onclick = record;
 $('source').onchange = () => { $('camRow').hidden = $('source').value !== 'camera'; if ($('source').value === 'file') $('file').click(); };
+$('camRow').hidden = $('source').value !== 'camera';
 $('file').onchange = () => { if (S.connected) startSource(); };
-['style', 'size'].forEach(id => $(id).addEventListener('change', applyConfig));
-['strength', 'steps', 'chunk'].forEach(id => $(id).addEventListener('change', applyConfig));
+['style', 'size', 'bank'].forEach(id => $(id).addEventListener('change', applyConfig));
+['strength', 'steps', 'chunk', 'control_scale'].forEach(id => $(id).addEventListener('change', applyConfig));
 listCameras();
 </script>
 </body>

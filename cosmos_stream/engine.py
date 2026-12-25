@@ -105,7 +105,7 @@ def flow_sigmas(steps: int, strength: float, shift: float) -> list[float]:
 
 class CosmosStream:
     def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, device: str | None = None,
-                 dtype: torch.dtype | None = None, full_vae: bool = False, lora: str | None = None):
+                 dtype: torch.dtype | None = None, full_vae: bool = False, lora: str | None = None, low_vram: bool = False):
         from diffusers import Cosmos3OmniTransformer
         from transformers import AutoTokenizer
 
@@ -124,7 +124,13 @@ class CosmosStream:
         self.dtype = dtype
         model_dir = Path(model_dir)
         self.tok = AutoTokenizer.from_pretrained(model_dir / "text_tokenizer")
-        self.tr = Cosmos3OmniTransformer.from_pretrained(model_dir / "transformer", torch_dtype=dtype).to(self.device).eval()
+        # Cosmos 3 is a mixture of two transformers and only one works at a time: the text tower once per prompt, the
+        # generation tower for every frame. With low_vram the tower not in use waits in CPU memory, so the GPU holds
+        # one tower instead of two (Edge: 3.5 GB instead of 6.7 GB; Nano: 14 GB instead of 30 GB).
+        self.low_vram = low_vram and self.device.type != "cpu"
+        self.tr = Cosmos3OmniTransformer.from_pretrained(model_dir / "transformer", torch_dtype=dtype).eval()
+        if not self.low_vram:
+            self.tr = self.tr.to(self.device)
         self.tr.lm_head = None                      # the text head is never used for video; frees 0.5 GB
         self.lora_meta = {}
         if lora:                                    # a distilled student: fold the adapter into the weights
@@ -160,6 +166,8 @@ class CosmosStream:
             from diffusers import AutoencoderKLWan
             self.vae = AutoencoderKLWan.from_pretrained(model_dir / "vae", torch_dtype=torch.float32).to(self.device).eval()
 
+        if self.low_vram:
+            self._place("gen", self.device)
         self._compiled = None
         self._text = None       # (K list, V list, L) for the prompt
         self._text_neg = None
@@ -247,13 +255,36 @@ class CosmosStream:
             ks.append(k_gen.transpose(0, 1).contiguous()); vs.append(v.transpose(0, 1).contiguous())
         return ks, vs, L
 
+    def _tower(self, which: str):
+        """The modules of one tower: "text" (understanding) or "gen" (generation)."""
+        tr, mods = self.tr, []
+        for layer in tr.layers:
+            a = layer.self_attn
+            if which == "text":
+                mods += [a.to_q, a.to_k, a.to_v, a.to_out, a.norm_q, a.norm_k, layer.mlp, layer.input_layernorm, layer.post_attention_layernorm]
+                mods += [a.k_norm_und_for_gen] if a.k_norm_und_for_gen is not None else []
+            else:
+                mods += [a.add_q_proj, a.add_k_proj, a.add_v_proj, a.to_add_out, a.norm_added_q, a.norm_added_k, layer.mlp_moe_gen,
+                         layer.input_layernorm_moe_gen, layer.post_attention_layernorm_moe_gen]
+        return mods + ([tr.embed_tokens] if which == "text" else [tr.proj_in, tr.proj_out, tr.time_embedder, tr.norm_moe_gen])
+
+    def _place(self, which: str, device):
+        for m in self._tower(which):
+            m.to(device)
+
     @torch.no_grad()
     def set_prompt(self, prompt: str, negative_prompt: str = ""):
         """Run the text tower once and cache its keys/values. Call again any time to change the prompt live."""
         self.prompt = prompt
+        if self.low_vram:
+            self._place("text", self.device)
         self._text = self._run_text_tower(self._tokenize(prompt))
         need_neg = self.cfg.guidance != 1.0 or (self.cfg.key_steps > 0 and self.cfg.key_guidance != 1.0)
         self._text_neg = self._run_text_tower(self._tokenize(negative_prompt)) if need_neg else None
+        if self.low_vram:
+            self._place("text", "cpu")
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
 
     # ------------------------------------------------------------------ generation tower
     def _positions(self, slots: list[int], L: int) -> torch.Tensor:

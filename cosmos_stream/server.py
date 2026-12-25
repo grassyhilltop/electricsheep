@@ -39,12 +39,12 @@ ROOT = Path(__file__).resolve().parents[1]
 EDITABLE = {"steps": int, "strength": float, "shift": float, "window": int, "sink": int, "cache": str, "guidance": float,
             "noise": str, "feedback": float, "feedback_mode": str, "seed": int, "chunk": int, "key_steps": int, "key_strength": float,
             "key_guidance": float, "sampler": str, "width": int, "height": int, "fps": float, "skip_static": float,
-            "motion_noise": float}
+            "motion_noise": float, "control_scale": float, "bank": str, "bank_bias": float}
 LIMITS = {"steps": (1, 30), "strength": (0.05, 1.0), "shift": (0.5, 20.0), "window": (0, 16), "sink": (0, 4),
           "guidance": (1.0, 10.0), "feedback": (0.0, 0.9), "chunk": (1, 4), "key_steps": (0, 40), "key_strength": (0.05, 1.0),
           "key_guidance": (1.0, 10.0), "width": (192, 1280), "height": (192, 1280), "fps": (4.0, 60.0),
-          "skip_static": (0.0, 1.0), "motion_noise": (0.0, 0.5)}
-CHOICES = {"feedback_mode": ("delta", "blend"), "cache": ("replay", "last_step", "exact"), "noise": ("fresh", "fixed"), "sampler": ("euler", "renoise")}
+          "skip_static": (0.0, 1.0), "motion_noise": (0.0, 0.5), "control_scale": (0.0, 2.0), "bank_bias": (-6.0, 0.0)}
+CHOICES = {"bank": ("none", "prev", "anchor", "anchor+prev"), "feedback_mode": ("delta", "blend"), "cache": ("replay", "last_step", "exact"), "noise": ("fresh", "fixed"), "sampler": ("euler", "renoise")}
 
 
 class MockEngine:
@@ -86,6 +86,7 @@ class Session:
         self.running = False
         self.thread: threading.Thread | None = None
         self.style, self.scene, self.prompt_text = args.style, args.scene, ""
+        self.sbs = False        # frames arrive as colour | depth side by side (the 3D-scene source sends its exact depth)
         self.stats = {"latents": 0, "frames_in": 0, "frames_out": 0, "dropped": 0}
         self.apply_prompt()
 
@@ -99,18 +100,27 @@ class Session:
         else:
             self.prompt_text = ""
             text = structured_prompt(self.scene, self.style, cfg.width, cfg.height, cfg.fps)
+        if self.args.engine == "sd":
+            from .sd_engine import style_prompt
+            self.engine.set_prompt(prompt or style_prompt(self.scene, self.style)); return
+        if self.args.engine.startswith("nano"):      # a plain caption: what the scene is, then how it should look
+            from .sd_engine import STYLE_PROMPTS
+            self.engine.set_prompt(prompt or f"{self.scene} {STYLE_PROMPTS.get(self.style, self.style)}."); return
         negative = self.args.negative_text if (cfg.guidance != 1.0 or (cfg.key_steps > 0 and cfg.key_guidance != 1.0)) else ""
         self.engine.set_prompt(text, negative)
 
     def public_config(self) -> dict:
         c = dataclasses.asdict(self.engine.cfg)
-        return {k: c[k] for k in EDITABLE} | {"style": self.style, "scene": self.scene, "prompt": self.prompt_text}
+        return {k: c[k] for k in EDITABLE if k in c} | {"style": self.style, "scene": self.scene, "prompt": self.prompt_text}
 
     def _apply_config(self, msg: dict):
         cfg = self.engine.cfg
         reprompt, reset = False, False
+        is_sd = self.args.engine == "sd"
+        if "sbs" in msg:
+            self.sbs = bool(msg["sbs"]); self.inbox.clear()
         for k, cast in EDITABLE.items():
-            if k not in msg:
+            if k not in msg or not hasattr(cfg, k):
                 continue
             try:
                 v = cast(msg[k])
@@ -121,10 +131,13 @@ class Session:
             if k in CHOICES and v not in CHOICES[k]:
                 continue
             if k in ("width", "height"):
-                v = max(32, int(v) // 32 * 32)
+                q = 64 if is_sd else 32
+                v = max(q * 4, int(v) // q * q)
+            if is_sd and k == "steps":
+                v = min(v, 4)
             if getattr(cfg, k) != v:
                 setattr(cfg, k, v)
-                reset |= k in ("width", "height", "cache", "sink", "key_steps", "key_strength", "key_guidance", "fps", "seed")
+                reset |= k in ("width", "height", "cache", "sink", "key_steps", "key_strength", "key_guidance", "fps", "seed", "bank", "control_scale")
                 reprompt |= k in ("width", "height", "fps", "guidance", "key_guidance", "key_steps")
         for k in ("style", "scene"):
             if isinstance(msg.get(k), str) and msg[k].strip() and getattr(self, k) != msg[k].strip()[:600]:
@@ -172,16 +185,22 @@ class Session:
                     self._emit_text({"type": "config", "config": self.public_config()})
                 if reset:
                     eng.reset()
-                need = 1 if eng.n_latents == 0 else 4 * eng.cfg.chunk
+                need = eng.frames_needed() if hasattr(eng, "frames_needed") else (1 if eng.n_latents == 0 else 4 * eng.cfg.chunk)
                 got = self._take(need)
                 if got is None:
                     time.sleep(0.004); continue
                 frames = torch.stack([f for _, f in got])
                 h, w = eng.cfg.height, eng.cfg.width
+                from .video_io import fit
+                depth = None
+                if self.sbs:                                  # left half colour, right half depth (near = bright)
+                    half = frames.shape[-1] // 2
+                    frames, depth = frames[..., :half], frames[..., half:]
+                    depth = fit(depth, w, h) if depth.shape[-2:] != (h, w) else depth
                 if frames.shape[-2:] != (h, w):
-                    from .video_io import fit
                     frames = fit(frames, w, h)
-                out, tm = eng.step(frames)
+                takes_depth = self.args.engine == "sd" or self.args.engine.startswith("nano")
+                out, tm = eng.step(frames, depth) if (depth is not None and takes_depth) else eng.step(frames)
                 if out is None:
                     continue
                 self.stats["latents"] += 1
@@ -191,7 +210,8 @@ class Session:
                     except OSError:
                         pass
                 arr = (out.clamp(0, 1) * 255).round().byte().permute(0, 2, 3, 1).cpu().numpy()
-                head = {"t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"]}
+                head = {"t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"],
+                        "per": len(got)}
                 for i, a in enumerate(arr):
                     self._emit_frame(dict(head, i=i), a)
             except Exception as e:                      # keep the stream alive; tell the page
@@ -242,6 +262,8 @@ def info(app) -> dict:
     return {"name": "electric-sheep", "model": app["args"].model_name, "engine": app["args"].engine, "device": str(eng.device),
             "dtype": str(eng.dtype).replace("torch.", ""), "busy": app["busy"], "config": s.public_config(),
             "student": bool(getattr(eng, "lora_meta", {})), "layers": len(getattr(eng, "layer_ids", [])) or None,
+            "sizes": ["512x512", "640x384", "768x448"] if app["args"].engine == "sd" else
+                     (["832x480"] if app["args"].engine.startswith("nano") else ["448x256", "640x352", "832x480"]),
             "styles": app["styles"], "token_required": bool(app["token"])}
 
 
@@ -346,6 +368,20 @@ def build_engine(args):
     if args.engine == "mock":
         eng = MockEngine(cfg); eng.lora_meta = {}
         return eng
+    if args.engine in ("nano", "nano-mlx"):
+        from .transfer_engine import TransferConfig
+        tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps, 4), control=args.control, fps=args.fps)
+        if args.engine == "nano-mlx":
+            from .mlx_transfer import TransferStreamMLX
+            return TransferStreamMLX(args.model, args.taehv, tcfg, dtype=args.dtype)
+        import torch
+        from .transfer_engine import TransferStream
+        dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, None: None}[args.dtype]
+        return TransferStream(args.model, args.taehv, tcfg, device=args.device, dtype=dtype, low_vram=True)
+    if args.engine == "sd":
+        from .sd_engine import SDConfig, SDTurboStream
+        w, h = max(256, args.width // 64 * 64), max(256, args.height // 64 * 64)
+        return SDTurboStream(SDConfig(width=w, height=h, steps=min(args.steps, 4), strength=args.sd_strength, feedback=0.0), device=args.device)
     lora = args.lora if (args.lora and Path(args.lora).exists()) else None
     if args.engine == "mlx":
         from .mlx_engine import CosmosStreamMLX
@@ -354,7 +390,7 @@ def build_engine(args):
         import torch
         from .engine import CosmosStream
         dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, None: None}[args.dtype]
-        eng = CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, lora=lora)
+        eng = CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, lora=lora, low_vram=args.low_vram)
     if eng.lora_meta:        # a distilled student: its noise levels, short window, pruned layers, one pass per frame group
         from .lora import apply_meta
         apply_meta(cfg, eng.lora_meta, steps=min(args.steps, 2), cache=args.cache)
@@ -370,7 +406,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default=os.path.expanduser("~/devlocal/models/nvidia/Cosmos3-Edge"))
     ap.add_argument("--taehv", default=os.path.expanduser("~/devlocal/models/madebyollin/taehv"))
-    ap.add_argument("--engine", default="torch", choices=("torch", "mlx", "mock"))
+    ap.add_argument("--engine", default="torch", choices=("torch", "mlx", "sd", "nano", "nano-mlx", "mock"),
+                    help="torch/mlx: Cosmos3-Edge. sd: SD-Turbo with depth ControlNet and a feature bank. "
+                         "nano/nano-mlx: Cosmos3-Nano-Sim-Transfer (depth or edges in, generated video out)")
+    ap.add_argument("--control", default="depth", choices=("depth", "edge"), help="nano engines: the control signal made from the camera")
+    ap.add_argument("--low-vram", action="store_true", help="keep only the tower in use on the GPU")
     ap.add_argument("--device", default=None, help="cuda, mps or cpu (default: best available)")
     ap.add_argument("--dtype", default=None, choices=("bf16", "fp16", "fp32"))
     ap.add_argument("--host", default="127.0.0.1"); ap.add_argument("--port", type=int, default=8790)
@@ -384,6 +424,7 @@ def main():
                     help="distilled adapter; used if the file exists (pass '' to run the plain model)")
     ap.add_argument("--cache", default="last_step", choices=("last_step", "replay", "exact"),
                     help="with the student: last_step = one pass per frame group, replay = two (steadier)")
+    ap.add_argument("--sd-strength", type=float, default=0.8, help="noise level for the SD-Turbo engine")
     ap.add_argument("--fast", action="store_true", help="without a student: 1 step, no extra cache pass, short window")
     ap.add_argument("--compile", action="store_true", help="torch.compile the pass (CUDA: records CUDA graphs)")
     ap.add_argument("--skip-static", type=float, default=0.0); ap.add_argument("--motion-noise", type=float, default=0.0)
@@ -405,8 +446,12 @@ def main():
     args.negative_text = json.dumps(json.loads(neg.read_text())) if neg.exists() else ""
 
     from .prompts import STYLES
+    if args.engine == "sd" or args.engine.startswith("nano"):
+        from .sd_engine import STYLE_PROMPTS as STYLES
+        if args.style == "watercolor":
+            args.style = "anime" if args.engine == "sd" else "photo"
     t0 = time.time(); engine = build_engine(args)
-    if args.fast and not engine.lora_meta and args.engine != "mock":
+    if args.fast and not engine.lora_meta and args.engine in ("torch", "mlx"):
         c = engine.cfg; c.steps, c.strength, c.cache, c.window, c.key_steps, c.feedback = 1, 0.5, "last_step", 2, 0, 0.0
     print(f"engine {args.engine} ready on {engine.device} in {time.time() - t0:.1f}s", flush=True)
     app = web.Application(middlewares=[cors], client_max_size=8 * 2**20)

@@ -23,6 +23,7 @@ ap.add_argument("--styles-per-clip", type=int, default=2)
 ap.add_argument("--sizes", default="448x256,832x480")
 ap.add_argument("--steps", type=int, default=20); ap.add_argument("--strength", type=float, default=0.75)
 ap.add_argument("--guidance", type=float, default=5.0); ap.add_argument("--window", type=int, default=4)
+ap.add_argument("--key-strength", type=float, default=0.55, help="noise level of the stream's first latent: lower keeps the person's identity")
 ap.add_argument("--chunk", type=int, default=3, help="latent frames the teacher denoises jointly (it may look ahead; the student may not)")
 ap.add_argument("--cache", default="exact"); ap.add_argument("--frames", type=int, default=37)
 ap.add_argument("--grid", action="store_true"); ap.add_argument("--save-video", type=int, default=4)
@@ -33,7 +34,8 @@ out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
 styles = a.styles.split(",")
 sizes = [tuple(map(int, s.split("x"))) for s in a.sizes.split(",")]
 negative = json.dumps(json.loads((Path(a.model) / "assets/negative_prompt.json").read_text()))
-cfg = StreamConfig(steps=a.steps, strength=a.strength, guidance=a.guidance, window=a.window, sink=1, cache=a.cache, chunk=a.chunk, key_steps=0)
+cfg = StreamConfig(steps=a.steps, strength=a.strength, guidance=a.guidance, window=a.window, sink=1, cache=a.cache, chunk=a.chunk,
+                   key_steps=a.steps, key_strength=a.key_strength, key_guidance=a.guidance)
 eng = CosmosStream(a.model, a.taehv, cfg)
 clips = sorted(Path(a.clips).glob("clip_*.mp4"))
 
@@ -87,7 +89,7 @@ for ci, c in enumerate(clips):
             eng._noise = orig
             np.savez(out / f"{name}.npz", z_cam=torch.cat(zc, 1).numpy().astype(np.float16), eps=torch.cat(noises, 1).numpy().astype(np.float16),
                      z_out=torch.cat(zo, 1).numpy().astype(np.float16), prompt=prompt, style=st, scene=meta["scene"], width=w, height=h,
-                     strength=a.strength, steps=a.steps, guidance=a.guidance, window=a.window, chunk=a.chunk)
+                     strength=a.strength, steps=a.steps, guidance=a.guidance, window=a.window, chunk=a.chunk, key_strength=a.key_strength)
             if frames:
                 write_video(str(out / f"{name}.mp4"), torch.cat(frames), 24)
             done += 1

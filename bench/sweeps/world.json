@@ -1,0 +1,68 @@
+[
+ {
+  "name": "world_photo",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world",
+  "style": "photo"
+ },
+ {
+  "name": "world_pixar",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world",
+  "style": "pixar"
+ },
+ {
+  "name": "world_anime",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world",
+  "style": "anime"
+ },
+ {
+  "name": "world_pixar_sigma0.6",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world",
+  "style": "pixar",
+  "sigmas": [
+   0.6
+  ]
+ },
+ {
+  "name": "world_pixar_sigma0.85",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world",
+  "style": "pixar",
+  "sigmas": [
+   0.85
+  ]
+ },
+ {
+  "name": "world_pixar_2step",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 2,
+  "group": "world",
+  "style": "pixar"
+ }
+]

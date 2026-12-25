@@ -1,0 +1,42 @@
+[
+ {
+  "name": "student_320x192",
+  "width": 320,
+  "height": 192,
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1,
+  "group": "speed320"
+ },
+ {
+  "name": "student_448x256",
+  "width": 448,
+  "height": 256,
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1,
+  "group": "speed448"
+ },
+ {
+  "name": "student_640x352",
+  "width": 640,
+  "height": 352,
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1,
+  "group": "speed640"
+ },
+ {
+  "name": "student_832x480",
+  "width": 832,
+  "height": 480,
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1,
+  "group": "speed832"
+ }
+]

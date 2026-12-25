@@ -24,7 +24,7 @@ DTYPES = {"fp16": mx.float16, "fp32": mx.float32, "bf16": mx.bfloat16, None: Non
 
 class CosmosStreamMLX:
     def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, dtype: str | None = None,
-                 tae_device: str | None = None, compile: bool = True, lora: str | None = None):
+                 tae_device: str | None = None, compile: bool = True, lora: str | None = None, low_mem: bool = False):
         import torch
         from transformers import AutoTokenizer
 
@@ -45,7 +45,10 @@ class CosmosStreamMLX:
         self.und_k_norm = bool(c.get("use_und_k_norm_for_gen")) and not c.get("qk_norm_for_text", True)
         self.qk_norm_text = bool(c.get("qk_norm_for_text", True))
 
-        self.w = self._load_weights(model_dir / "transformer")
+        # low_mem: keep only the generation tower in memory; the text tower is read from disk for each new prompt and
+        # dropped again (Nano: 14 GB resident instead of 30 GB).
+        self.low_mem, self._tdir = low_mem, model_dir / "transformer"
+        self.w = self._load_weights(self._tdir, "gen" if low_mem else "all")
         self.lora_meta = self._merge_lora(lora) if lora else {}
         half = self.hd // 2
         self._inv_freq = mx.array((1.0 / (c["rope_theta"] ** (np.arange(0, self.hd, 2, dtype=np.float32) / self.hd))).astype(np.float32))
@@ -71,12 +74,18 @@ class CosmosStreamMLX:
         self.reset()
 
     # ------------------------------------------------------------------ weights
-    def _load_weights(self, tdir: Path) -> dict:
+    @staticmethod
+    def _is_text_key(k: str) -> bool:
+        return k.startswith("embed_tokens") or any(t in k for t in (
+            ".self_attn.to_q.", ".self_attn.to_k.", ".self_attn.to_v.", ".self_attn.to_out.", ".self_attn.norm_q.", ".self_attn.norm_k.",
+            ".self_attn.k_norm_und_for_gen.", ".mlp.", ".input_layernorm.", ".post_attention_layernorm."))
+
+    def _load_weights(self, tdir: Path, which: str = "all") -> dict:
         skip = ("lm_head.", "action_", "audio_", "norm.weight")        # not used for video generation
         w = {}
         for f in sorted(glob.glob(str(tdir / "*.safetensors"))):
             for k, v in mx.load(f).items():
-                if k.startswith(skip):
+                if k.startswith(skip) or (which != "all" and self._is_text_key(k) != (which == "text")):
                     continue
                 keep32 = k.startswith("time_embedder.") or k.endswith("layernorm.weight") or "norm" in k.split(".")[-2]
                 w[k] = v.astype(mx.float32 if keep32 else self.dtype)
@@ -190,9 +199,15 @@ class CosmosStreamMLX:
 
     def set_prompt(self, prompt: str, negative_prompt: str = ""):
         self.prompt = prompt
+        if self.low_mem:
+            text_w = self._load_weights(self._tdir, "text"); self.w.update(text_w)
         self._text = self._run_text_tower(self._tokenize(prompt))
         need_neg = self.cfg.guidance != 1.0 or (self.cfg.key_steps > 0 and self.cfg.key_guidance != 1.0)
         self._text_neg = self._run_text_tower(self._tokenize(negative_prompt)) if need_neg else None
+        if self.low_mem:
+            for k in text_w:
+                del self.w[k]
+            del text_w; mx.clear_cache() if hasattr(mx, "clear_cache") else None
 
     # ------------------------------------------------------------------ generation tower
     def _positions(self, slots: list[int], L: int) -> mx.array:

@@ -2,6 +2,8 @@
 # The distillation pipeline on a GPU VM, one stage at a time, each logging to /content/out/status.log:
 #   bash train/pipeline.sh speed | clips | grid | teacher | distill | pruned | eval | pack
 # Run detached (cloud/cx.sh bg ...). Every stage is resumable: finished clips and teacher records are skipped.
+# The keep-alive loop below must die with the stage (the EXIT trap), and `wait` must name its jobs: a bare `wait`
+# would wait on the keep-alive loop forever and hold the VM's idle timer back.
 set -uo pipefail
 ES=${ES:-/content/es}; OUT=/content/out; DATA=/content/data; mkdir -p "$OUT" "$DATA"
 log() { echo "$(date -u +%FT%TZ) pipe: $*" >> "$OUT/status.log"; }
@@ -21,14 +23,14 @@ case ${1:-} in
     log "speed done" ;;
   clips)
     log "clips start ($P_CLIP procs)"
-    for k in $(seq 0 $((P_CLIP - 1))); do python3 train/make_clips.py --out $DATA/clips --n $NCLIPS --frames $FRAMES --steps ${CLIP_STEPS:-16} --shard $k/$P_CLIP > $OUT/clips_$k.log 2>&1 & done; wait
+    pids=(); for k in $(seq 0 $((P_CLIP - 1))); do python3 train/make_clips.py --out $DATA/clips --n $NCLIPS --frames $FRAMES --steps ${CLIP_STEPS:-16} --shard $k/$P_CLIP > $OUT/clips_$k.log 2>&1 & pids+=($!); done; wait "${pids[@]}"
     log "clips done: $(ls $DATA/clips/*.mp4 2>/dev/null | wc -l)" ;;
   grid)
     python3 train/make_teacher.py --clips $DATA/clips --out $OUT/grid --grid --sizes "${GRID_SIZE:-832x480}" --styles "${GRID_STYLES:-anime,pixar,comic,clay,watercolor,pencil,oil,cyberpunk}" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} > $OUT/grid.log 2>&1
     log "grid done" ;;
   teacher)
     log "teacher start ($P_TEACH procs, styles $STYLES)"
-    for k in $(seq 0 $((P_TEACH - 1))); do python3 train/make_teacher.py --clips $DATA/clips --out $DATA/teacher --frames $TFRAMES --styles "$STYLES" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} --sizes "${SIZES:-448x256,832x480}" --styles-per-clip ${SPC:-2} --shard $k/$P_TEACH > $OUT/teacher_$k.log 2>&1 & done; wait
+    pids=(); for k in $(seq 0 $((P_TEACH - 1))); do python3 train/make_teacher.py --clips $DATA/clips --out $DATA/teacher --frames $TFRAMES --styles "$STYLES" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} --sizes "${SIZES:-448x256,832x480}" --styles-per-clip ${SPC:-2} --shard $k/$P_TEACH > $OUT/teacher_$k.log 2>&1 & pids+=($!); done; wait "${pids[@]}"
     log "teacher done: $(ls $DATA/teacher/*.npz 2>/dev/null | wc -l) records" ;;
   distill)
     log "distill full start"
@@ -40,14 +42,23 @@ case ${1:-} in
     log "distill pruned done: $(tail -2 $OUT/distill_pruned.log | head -1 | cut -c1-80)" ;;
   eval)
     log "eval start"
-    for clip in ${EVAL_CLIPS:-/content/clips/webcam_person.mp4 /content/clips/webcam_desk.mp4}; do
+    for clip in ${EVAL_CLIPS:-/content/clips/webcam_person.mp4 /content/data/clips/clip_000.mp4}; do
       n=$(basename $clip .mp4)
-      python3 bench/stream_bench.py --video $clip --frames 97 --out $OUT/eval_$n --sweep bench/sweeps/eval_base${SWEEP_SUFFIX:-}.json --tag _base${SWEEP_SUFFIX:-} > $OUT/eval_${n}_base.log 2>&1
+      python3 bench/stream_bench.py --video $clip --frames ${EVAL_FRAMES:-61} --out $OUT/eval_$n --sweep bench/sweeps/eval_base_${EVAL_RES:-256}.json --tag _base${EVAL_RES:-256} > $OUT/eval_${n}_base.log 2>&1
       for l in ${EVAL_LORAS:-full pruned16}; do
-        [ -f $OUT/lora/$l.safetensors ] && python3 bench/stream_bench.py --video $clip --frames 97 --out $OUT/eval_$n --sweep bench/sweeps/eval_student${SWEEP_SUFFIX:-}.json --lora $OUT/lora/$l.safetensors --tag _$l${SWEEP_SUFFIX:-} > $OUT/eval_${n}_$l.log 2>&1
+        [ -f $OUT/lora/$l.safetensors ] && python3 bench/stream_bench.py --video $clip --frames ${EVAL_FRAMES:-61} --out $OUT/eval_$n --sweep bench/sweeps/eval_student_${EVAL_RES:-256}.json --lora $OUT/lora/$l.safetensors --tag _$l${EVAL_RES:-256} > $OUT/eval_${n}_$l.log 2>&1
       done
     done
     log "eval done" ;;
+  studentspeed)     # the student's speed at four sizes, eager and compiled, full and pruned
+    log "studentspeed start"
+    V=${SPEED_CLIP:-/content/clips/webcam_person.mp4}
+    for l in ${EVAL_LORAS:-full pruned16}; do
+      [ -f $OUT/lora/$l.safetensors ] || continue
+      python3 bench/stream_bench.py --video $V --frames 61 --out $OUT/sspeed --sweep bench/sweeps/student_speed.json --lora $OUT/lora/$l.safetensors --tag _${l}_eager > $OUT/sspeed_${l}_eager.log 2>&1
+      python3 bench/stream_bench.py --video $V --frames 61 --out $OUT/sspeed --sweep bench/sweeps/student_speed_compiled.json --lora $OUT/lora/$l.safetensors --tag _${l}_compiled --compile --save-video 0 > $OUT/sspeed_${l}_compiled.log 2>&1
+    done
+    log "studentspeed done" ;;
   pack)
     cd $OUT && tar czf /content/pack.tgz --exclude='*.safetensors' speed eval_* grid lora/*.json *.log status.log 2>/dev/null; ls -la /content/pack.tgz ;;
   *) echo "stage?"; exit 2 ;;

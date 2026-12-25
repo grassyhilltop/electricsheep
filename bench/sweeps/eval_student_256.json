@@ -1,44 +1,64 @@
 [
  {
-  "name": "256p_student_1pass",
+  "name": "pixar_student_1pass",
   "width": 448,
   "height": 256,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_256p",
+  "group": "pixar256",
   "student": 1
  },
  {
-  "name": "256p_student_1step_replay",
+  "name": "pixar_student_1step_replay",
   "width": 448,
   "height": 256,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_256p",
+  "group": "pixar256",
   "student": 1,
   "cache": "replay"
  },
  {
-  "name": "256p_student_2step",
+  "name": "pixar_student_2step",
   "width": 448,
   "height": 256,
-  "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "style": "pixar",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_256p",
+  "group": "pixar256",
   "student": 2
  },
  {
-  "name": "256p_student_2step_replay",
+  "name": "anime_student_1pass",
   "width": 448,
   "height": 256,
   "style": "anime",
-  "scene": "A person sits at a desk facing the camera, as seen by a webcam.",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
   "fps": 24,
-  "group": "eval_256p",
-  "student": 2,
+  "group": "anime256",
+  "student": 1
+ },
+ {
+  "name": "anime_student_1step_replay",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "group": "anime256",
+  "student": 1,
   "cache": "replay"
+ },
+ {
+  "name": "anime_student_2step",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "group": "anime256",
+  "student": 2
  }
 ]
