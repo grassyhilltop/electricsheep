@@ -15,6 +15,12 @@ browser, a model server on your Mac or a Colab GPU, and music or your voice as c
 | ![Camera and the distilled Cosmos student at one pass and two steps](docs/media/student.gif) | ![A primitive 3D room, its depth, and what the engines make of it](docs/media/world.gif) |
 | 45 to 49 fps at 640 × 352 on a Colab T4 | The scene keeps geometry stable; the model repaints |
 
+**Depth in, video out (Cosmos3-Nano-Sim-Transfer).** The model sees only the 3D scene's depth map and a caption:
+
+![The depth of a primitive 3D room, and the videos Nano-Sim-Transfer generates from it with a realistic and an anime caption](docs/media/nano_world.gif)
+
+10 fps on an A100 at 832 × 480 with 4 steps, 15 fps with 2. It keeps every object through the camera's orbit.
+
 The people in these clips were generated with Cosmos; nobody real appears. Everything was measured on Colab GPUs.
 **Nothing has been run on a Mac yet**, and the sound and voice features have only been tested with generated sound and a stubbed recogniser.
 
@@ -49,7 +55,7 @@ StreamDiffusionV2, which is a video model (Wan/CausVid) with a rolling KV cache;
 |---|---|---|---|---|
 | `torch` / `mlx` | **Cosmos3-Edge with a distilled student adapter**: one transformer pass per 4 frames | 61 to 64 fps at 448 × 256 (83 compiled), 45 to 49 at 640 × 352, 27.5 at 832 × 480 on a Colab T4; warp error 2.4 to 2.7 | one clean "animated" look; the prompt only nudges it | camera rate at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480 |
 | `sd` | **SD-Turbo + depth ControlNet + fixed noise + feature bank**: one UNet pass per frame, no training | warp error 22.8 → 2.9 at 6.0 fps on a T4 (2.5 at 5.3 fps with the memory in every layer; the camera clip itself: 1.3) | strong, set by the prompt | 10 to 15 fps in PyTorch on the Mac GPU |
-| `nano` / `nano-mlx` | **Cosmos3-Nano-Sim-Transfer**: depth or edges in, video generated from noise in 4 distilled steps | **not run with the real weights**: Colab had no A100 or L4 on 25 Dec; engine checked for mechanics on a small model. NVIDIA reports 14.6 fps on an H100 | from the caption | 2.5 to 5 fps |
+| `nano` / `nano-mlx` | **Cosmos3-Nano-Sim-Transfer**: depth or edges in, video generated from noise in 4 distilled steps | works with the real weights (A100, 25 Dec): 10.2 fps at 4 steps, 14.8 at 2 steps, 832 × 480, 15 to 18 GB of GPU memory; from depth alone it gives a steady, photoreal video | from the caption (realistic and anime both hold) | 2.5 to 5 fps |
 
 Warp error: each output frame is moved along the input clip's optical flow and compared with the next output frame
 (0 to 255); it measures change the camera did not cause (`bench/consistency.py`). Every number traces to `results/`.
@@ -170,7 +176,7 @@ Round one (plain model):
 ## Next
 
 1. Run the launchers and `mac/Benchmark.command` on the M5 Max: no Mac number has been measured.
-2. Run `bench/transfer_bench.py` on a GPU with 24 GB or more: the first real test of the Nano transfer engine (commands in `docs/HANDOFF.md`).
+2. Run `mac/Electric-Sheep-Nano.command` on the Mac: the PyTorch engine works on an A100; the MLX twin has only been checked on a small model.
 3. Put the feature bank into Diffusion Studio's Core ML graphs (self-attention features as graph inputs and outputs).
 4. A student trained with a distribution-matching or adversarial loss, for sharper 2 to 4 step results.
 
@@ -193,7 +199,7 @@ Round one (plain model):
 * **Diffusion Studio** (SD-Turbo with depth and canny ControlNets on Core ML) lives in the private repository
   `grassyhilltop/tiny-cua`, branch `rlvr-transfer-eval`, under `demo/fast-eyes/dev/research/diffusion/live/`.
 * Colab runs follow `tiny-cua/docs/COLAB.md`: every VM has a hard cap and an idle release, tokens are never printed.
-  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h), round three 0.7 (one T4, 37 min). About US$0.10 a unit.
+  Round one used 4.0 compute units; round two 5.3 (a T4 for 4 h), round three 0.7 (one T4, 37 min), round four 0.14 (T4) and 3.6 (one A100, 25 min). About US$0.10 a unit.
 * Weights: Cosmos3-Edge and Nano-Sim-Transfer are under OpenMDW 1.1; TAEHV and TAESD are MIT; SD-Turbo is under
   Stability AI's community licence. Only the student adapter is stored here. The people in the clips under
   `docs/media/` were generated with Cosmos3-Edge; nobody real appears.

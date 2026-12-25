@@ -1,0 +1,102 @@
+[
+  {
+    "name": "world_given_depth_4step",
+    "group": "world",
+    "engine": "nano-sim-transfer",
+    "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, realistic, detailed.",
+    "config": {
+      "control": "given",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.16,
+    "ms_per_4_frames": 393.5,
+    "ms_per_group": {
+      "control_encode": 14.0,
+      "control_and_replay_passes": 126.0,
+      "denoise_passes": 245.8,
+      "decode": 6.9
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 20.58,
+    "frames": 97,
+    "flicker_vs_clip": 4.136,
+    "peak_gb": 14.99
+  },
+  {
+    "name": "world_given_depth_2step",
+    "group": "world",
+    "engine": "nano-sim-transfer",
+    "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, realistic, detailed.",
+    "config": {
+      "control": "given",
+      "steps": 2
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 14.73,
+    "ms_per_4_frames": 271.6,
+    "ms_per_group": {
+      "control_encode": 14.2,
+      "control_and_replay_passes": 126.1,
+      "denoise_passes": 123.4,
+      "decode": 7.0
+    },
+    "passes_per_group": 4,
+    "set_prompt_s": 13.87,
+    "frames": 97,
+    "flicker_vs_clip": 4.46,
+    "peak_gb": 14.99
+  },
+  {
+    "name": "world_edge_4step",
+    "group": "world",
+    "engine": "nano-sim-transfer",
+    "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, realistic, detailed.",
+    "config": {
+      "control": "edge",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.28,
+    "ms_per_4_frames": 389.2,
+    "ms_per_group": {
+      "control_encode": 9.7,
+      "control_and_replay_passes": 125.9,
+      "denoise_passes": 245.8,
+      "decode": 6.9
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 13.84,
+    "frames": 97,
+    "flicker_vs_clip": 3.359,
+    "peak_gb": 14.99
+  },
+  {
+    "name": "world_given_depth_anime",
+    "group": "world",
+    "engine": "nano-sim-transfer",
+    "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, anime style, cel shaded, clean line art.",
+    "config": {
+      "control": "given",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.17,
+    "ms_per_4_frames": 393.2,
+    "ms_per_group": {
+      "control_encode": 13.4,
+      "control_and_replay_passes": 126.0,
+      "denoise_passes": 246.0,
+      "decode": 6.9
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 13.71,
+    "frames": 97,
+    "flicker_vs_clip": 5.469,
+    "peak_gb": 14.99
+  }
+]

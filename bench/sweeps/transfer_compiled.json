@@ -1,0 +1,14 @@
+[
+ {
+  "name": "depth_4step_compiled",
+  "group": "c",
+  "control": "depth",
+  "steps": 4
+ },
+ {
+  "name": "depth_2step_compiled",
+  "group": "c",
+  "control": "depth",
+  "steps": 2
+ }
+]

@@ -51,7 +51,7 @@ Three engines behind one server (`python -m cosmos_stream.server --engine …`) 
 |---|---|---|
 | `torch`, `mlx`: Cosmos3-Edge stream with a distilled student adapter | `cosmos_stream/engine.py`, `mlx_engine.py`, `lora.py`, `weights/edge_student.safetensors` | measured on L4 and T4, also through the real server; MLX matches PyTorch; never run on a Mac |
 | `sd`: SD-Turbo + depth ControlNet + fixed noise + feature bank | `cosmos_stream/sd_engine.py`, `depth.py` | measured on a T4, also through the real server; never run on a Mac (PyTorch MPS path) |
-| `nano`, `nano-mlx`: Cosmos3-Nano-Sim-Transfer | `cosmos_stream/transfer_engine.py`, `mlx_transfer.py` | written from NVIDIA's code (`docs/NANO_SIM_TRANSFER_SPEC.md`), mechanics tested on a small random model; **never run with the real weights** |
+| `nano`, `nano-mlx`: Cosmos3-Nano-Sim-Transfer | `cosmos_stream/transfer_engine.py`, `mlx_transfer.py` | written from NVIDIA's code (`docs/NANO_SIM_TRANSFER_SPEC.md`), PyTorch engine works with the real weights on an A100; the MLX twin is only tested on a small model |
 
 Sources in the studio: camera, a three.js world (`docs/world.js`, sends exact depth to `sd` and `nano`), a demo clip,
 a file. Launchers in `mac/`: `Electric-Sheep.command` (Cosmos student, MLX, 640 × 352), `Electric-Sheep-SD.command`,
@@ -73,27 +73,20 @@ a file. Launchers in `mac/`: `Electric-Sheep.command` (Cosmos student, MLX, 640 
 ## What is not known
 
 * **Any speed on a Mac.** All Mac figures are arithmetic.
-* Whether the Nano engine produces a picture with real weights. Open points: depth normalisation, whether TAEHV
+* Whether the MLX Nano engine matches the PyTorch one on real weights (the PyTorch one works). Formerly open: whether TAEHV
   latents are close enough to Wan VAE latents for the control stream (`--wan-vae` in the benchmark isolates this),
   which prompt duration to state.
 * Student speed on an L4 or A100 with `--compile`.
 
-## Blocked: the Nano benchmark
+## The Nano benchmark (done 25 Dec, 4:05 to 4:26 am ET, one A100)
 
-Colab returned HTTP 503 for A100 and L4 on every attempt on 25 Dec (last tried 06:30 to 06:42 UTC), and the account
-runs one GPU session at a time. Nano does not fit a T4 (14 GB generation tower, 15 GB text tower). When a GPU with
-24 GB or more is available:
-
-```bash
-export ESHEEP_VM=esnano CAP_MIN=100 IDLE_MIN=25 SETUP_MODEL=nano
-cloud/cx.sh new A100            # or L4; then wait for /content/SETUP_DONE (30 GB download)
-cloud/cx.sh sync                # ships the code and bench/clips to /content/es
-cloud/cx.sh bg nano 'cd /content/es; M=/content/models; python3 bench/transfer_bench.py --model $M/Cosmos3-Nano-Sim-Transfer --taehv $M/taehv --video bench/clips/webcam_person.mp4 --out /content/out/nano_webcam --sweep bench/sweeps/transfer_webcam.json --wan-vae; python3 bench/transfer_bench.py --model $M/Cosmos3-Nano-Sim-Transfer --taehv $M/taehv --video bench/clips/world_rgb.mp4 --depth-video bench/clips/world_depth.mp4 --frames 97 --out /content/out/nano_world --sweep bench/sweeps/transfer_world.json'
-```
-
-The clips are in `bench/clips/`. If the picture is wrong with TAEHV and right with `--wan-vae`,
-the control stream needs the real VAE encoder; if both are wrong, compare one latent against NVIDIA's
-`cosmos-framework` before changing anything else. Stop the VM by name when done and report the units.
+The scheduled retry got an A100. `TransferStream` worked first time with the real weights (`results/round3/nano_*.json`):
+832 × 480, 10.2 fps at 4 steps, 14.8 at 2 steps, 11.4 with window 3, 11.1 compiled; 15 to 18 GB of GPU memory with
+`low_vram`; a prompt change takes 14 s (the text tower is moved in and out). From depth alone it generates a steady,
+photoreal video; the 3D room's depth gives a consistent room through the orbit; captions switch realistic and anime.
+TAEHV and the real VAE give the same picture, so TAEHV is fine for the control stream. Two steps look as good as four
+on these clips. Not done: the MLX twin with real weights (needs the Mac), 8-bit weights, the live server path.
+The Edge student on the same A100: 65 to 68 fps eager at every size, 108 to 156 fps compiled.
 
 ## Findings worth keeping
 

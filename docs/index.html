@@ -95,12 +95,12 @@
   <h2>Which route for what</h2>
   <div class="tablewrap"><table>
     <tr><th></th><th>Cosmos student</th><th>SD-Turbo + depth + memory</th><th>Cosmos3-Nano-Sim-Transfer</th></tr>
-    <tr><td>Styling</td><td>one clean "animated" look, prompt nudges it</td><td>strong, set by the prompt</td><td>generates from depth or edges + caption (untested here)</td></tr>
+    <tr><td>Styling</td><td>one clean "animated" look, prompt nudges it</td><td>strong, set by the prompt</td><td>generates from depth or edges + caption: photoreal or anime, both steady</td></tr>
     <tr><td>Steadiness (warp error)</td><td>2.4 to 2.7</td><td>2.2 to 2.9</td><td>trained for it</td></tr>
-    <tr><td>Speed measured</td><td>27 to 64 fps on a T4 (83 compiled at 448 × 256)</td><td>5 to 6 fps on a T4</td><td>NVIDIA: 14.6 fps on an H100</td></tr>
+    <tr><td>Speed measured</td><td>27 to 64 fps on a T4 (83 compiled at 448 × 256)</td><td>5 to 6 fps on a T4</td><td>10.2 fps on an A100 (14.8 at 2 steps); NVIDIA: 14.6 on an H100</td></tr>
     <tr><td>M5 Max, estimated</td><td>camera rate (30 fps) with room to spare at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480</td><td>10 to 15 fps in PyTorch; about 18 with a Core ML build</td><td>2.5 to 5 fps</td></tr>
     <tr><td>Input</td><td>camera pixels</td><td>camera pixels + depth</td><td>depth, edges or segmentation only</td></tr>
-    <tr><td>State</td><td>trained, shipped, launcher</td><td>shipped, launcher</td><td>engine written and checked for mechanics; needs a 24 GB+ GPU to test</td></tr>
+    <tr><td>State</td><td>trained, shipped, launcher</td><td>shipped, launcher</td><td>works on an A100 with the real weights (10 fps at 4 steps); MLX twin and launcher not yet run on a Mac</td></tr>
   </table></div>
   <p class="muted">Mac figures are arithmetic, not measurements: transformer cost per pass from parameter count and tokens, against a published
   M5 Max MLX throughput of about 47 TFLOP/s, with a 1 to 3x allowance for small-batch inefficiency, plus the autoencoder. SD-Turbo's figure starts
@@ -115,7 +115,7 @@
     <tr><td><b>Licence.</b> Cosmos 3 weights are under OpenMDW 1.1 (use and redistribution without a revenue limit). SD-Turbo is under Stability's community licence: free below US$1M annual revenue, revocable; the SD 2.1 depth ControlNet's licence is unclear.</td>
       <td><b>Yes, if this is ever shipped</b> or sold. Not for private use.</td></tr>
     <tr><td><b>Structure in, picture out, with seconds of memory.</b> Nano-Sim-Transfer takes depth, edges or segmentation plus a caption and generates the video, attending to its own history. That is the 3D-scene idea done by a video model.</td>
-      <td><b>Possibly.</b> It is 16 B parameters; NVIDIA reports 44 to 53 GB peak in its own pipeline and 8.3 frames a second on an RTX Pro 6000. Our engine keeps one tower in memory (14 GB at 16 bits, about 7 at 8 bits) but has not run with real weights.</td></tr>
+      <td><b>Yes: it works</b> (see the 3D scene section). It is 16 B parameters; NVIDIA reports 44 to 53 GB peak in its own pipeline and 8.3 frames a second on an RTX Pro 6000. Our engine keeps one tower on the GPU: measured 15 to 18 GB and 10 fps at 4 steps on an A100.</td></tr>
     <tr><td><b>Things only a video model can do:</b> predict frames ahead of the input to hide latency, keep an object through an occlusion, follow a camera-pose signal (Edge accepts 9-D camera motion).</td>
       <td><b>Not yet used.</b> Worth a prototype for the 3D scene, where the engine knows the camera's next pose. It needs a second distillation.</td></tr>
     <tr><td><b>Steadier video.</b> StreamDiffusionV2's paper lists warp error 117 and 103 for image-based streams (StreamDiffusion, StreamV2V; the figures match the StreamV2V paper's, so probably not re-run) against 73 to 79 for video-model streams, and names fast motion as where image streams tear.</td>
@@ -161,7 +161,11 @@
     <li>A first attempt failed for a mundane reason worth knowing: a depth render over the camera's whole near-to-far range is almost black, and the
       ControlNet then invents a layout. The depth pass now uses a range that hugs the scene, and supplied depth is stretched to the full range.</li>
     <li><b>Nano-Sim-Transfer</b> is NVIDIA's version of exactly this idea: it takes only depth, edges or segmentation plus a caption. Its engine is written
-      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included). It has not been run with the real 30 GB weights: Colab had no A100 or L4 to give on 25 Dec (HTTP 503 on every attempt), and it does not fit a T4.</li>
+      (<code>cosmos_stream/transfer_engine.py</code>, MLX twin included). It was run with the real weights on an A100 on 25 Dec and worked first time: from the scene's depth alone it paints a wooden-floored room
+      with the figure, table, ball, tree and box, and keeps each of them through the camera's orbit; an anime caption gives an anime room. 10.2 fps at 4 steps,
+      14.8 at 2 steps, 15 GB of GPU memory with one tower loaded. From a webcam's estimated depth it generates a steady, photoreal person who is not the person in front of the camera:
+      it never sees the pixels. TAEHV and the real VAE give the same picture.
+      <video src="media/show_nano_world.mp4" controls muted loop playsinline preload="metadata" style="aspect-ratio:1248/240;width:100%;margin-top:8px"></video></li>
   </ul>
 
   <h2>Speed work</h2>
@@ -174,6 +178,7 @@
   <ul>
     <li>TensorRT and compile land together, as NVIDIA's own numbers for similar transformers predict. TensorRT's fused attention layer needs an Ampere-class
       GPU or newer and refused the T4 until attention was written as matmul and softmax. Its remaining upside is FP8 on newer cards.</li>
+    <li>On an A100 the student is bound by overhead when run eagerly (65 to 68 fps at every size) and <code>torch.compile</code> removes it: 156 fps at 320 × 192, 141 at 448 × 256, 131 at 640 × 352, 108 at 832 × 480.</li>
     <li>Whole stream at 448 × 256 on the T4: 49 to 67 fps eager, 83 fps compiled. At 832 × 480 the T4 is bound by arithmetic and compile adds little (28 to 31 fps).</li>
     <li>Only one tower of Cosmos 3 works at a time, so <code>low_vram</code> keeps the other in CPU memory: 2.85 GB on the GPU instead of 5.99 for Edge, same output, same speed, 3.9 s per prompt change (for Nano that would be 14 GB instead of 30).</li>
     <li>On the Mac the transformer belongs on the GPU through MLX: the M5's per-core neural accelerators are used by MLX from macOS 26.2. The Neural Engine is not a fit
@@ -287,7 +292,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
     <tr><th>Double-click</th><th>What runs</th><th>Download on first run</th></tr>
     <tr><td><code>Electric-Sheep.command</code></td><td>Cosmos student on MLX, one pass per 4 frames, 640 × 352 (<code>SIZE=448x256</code> is faster, <code>832x480</code> sharper; also selectable in the page)</td><td>6.8 GB, not gated, after asking</td></tr>
     <tr><td><code>Electric-Sheep-SD.command</code></td><td>SD-Turbo + depth ControlNet + memory, PyTorch on the Mac GPU, 512 × 512</td><td>about 4.5 GB; Diffusion Studio's Hugging Face cache is reused if present</td></tr>
-    <tr><td><code>Electric-Sheep-Nano.command</code></td><td>Cosmos3-Nano-Sim-Transfer on MLX: depth or edges in, generated video out</td><td>30 GB, after asking. Untested with real weights.</td></tr>
+    <tr><td><code>Electric-Sheep-Nano.command</code></td><td>Cosmos3-Nano-Sim-Transfer on MLX: depth or edges in, generated video out</td><td>30 GB, after asking. The PyTorch engine works on an A100; the MLX one has not run with real weights.</td></tr>
     <tr><td><code>Benchmark.command</code></td><td>times the Cosmos student, the pruned student and the plain model on the demo clip; writes <code>results/mac_bench.json</code></td><td></td></tr>
   </table></div>
   <p>Each opens the studio at <code>http://127.0.0.1:8790</code>. Sources there: camera, the 3D scene, a demo clip, or a video file.</p>
@@ -329,7 +334,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
     <li><b>The student adapter in MLX.</b> Merging the adapter and dropping layers gives the same result in MLX and PyTorch (3 × 10⁻⁷ on a small model).
       With the real weights this pair was not compared: two copies do not fit a T4.</li>
     <li><b>Nano-Sim-Transfer.</b> Prompt string equal to NVIDIA's reference example; PyTorch and MLX engines agree to 2 × 10⁻⁷ over a stream with
-      history eviction on a small random model of Nano's shape (<code>tests/test_transfer_parity.py</code>). The restructured forward equals the reference on a model of Nano's shape too (2 × 10⁻⁷). None of this involves the real weights.</li>
+      history eviction on a small random model of Nano's shape (<code>tests/test_transfer_parity.py</code>). The restructured forward equals the reference on a model of Nano's shape too (2 × 10⁻⁷). With the real weights the PyTorch engine was then run on an A100 (<code>results/round3/nano_*.json</code>); the MLX twin was not.</li>
   </ul>
 
   <h2>What is next</h2>
@@ -357,7 +362,7 @@ open ~/devlocal/electricsheep/mac</code></pre>
       and <a href="https://github.com/ochyai/streamdiffusion-mac">streamdiffusion-mac</a>.</li>
     <li><a href="https://github.com/madebyollin/taehv">TAEHV</a> (taew2_2) for the tiny autoencoder; <a href="https://github.com/huggingface/diffusers">diffusers</a> for the reference implementation.</li>
   </ul>
-  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two 5.3 units (one T4, 4 h); round three 0.7 (one T4, 37 min). About US$0.10 a unit.</p>
+  <p class="muted">Colab compute: round one 4.0 units (one L4, 1 h 25 min); round two 5.3 units (one T4, 4 h); round three 0.7 (one T4, 37 min); round four 0.14 (T4) and 3.6 (one A100, 25 min). About US$0.10 a unit.</p>
 </main>
 </body>
 </html>

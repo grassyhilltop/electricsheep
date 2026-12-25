@@ -1,0 +1,27 @@
+[
+  {
+    "name": "depth_4step_compiled",
+    "group": "c",
+    "engine": "nano-sim-transfer",
+    "prompt": "A person sits at a desk in a room and waves at the camera, daylight, realistic.",
+    "config": {
+      "control": "depth",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 11.05,
+    "ms_per_4_frames": 362.0,
+    "ms_per_group": {
+      "control_encode": 14.8,
+      "control_and_replay_passes": 105.8,
+      "denoise_passes": 232.6,
+      "decode": 7.9
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 15.15,
+    "frames": 61,
+    "flicker_vs_clip": 0.524,
+    "peak_gb": 15.53
+  }
+]

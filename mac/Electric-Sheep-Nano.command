@@ -3,8 +3,8 @@
 #   It takes NO picture as input: the camera frames are turned into a control signal (depth by default, or edges)
 #   and the video is generated from noise, guided by that structure and by the caption. 832x480, 4 frames per
 #   6 transformer passes. Expect a few frames a second on an M5 Max (estimate: 2.5 to 5), not camera rate.
-# UNTESTED WITH THE REAL WEIGHTS: the engine follows NVIDIA's reference code and passes a mechanics test on a small
-# model (tests/test_transfer_parity.py), but no GPU large enough was available to run the 30 GB checkpoint.
+# The PyTorch engine works with the real weights (A100: 10 fps at 4 steps). THIS MLX ENGINE HAS NOT RUN WITH THEM: it matches PyTorch on a small
+# model (tests/test_transfer_parity.py) only.
 # First run downloads 30 GB (nvidia/Cosmos3-Nano-Sim-Transfer, license OpenMDW 1.1, not gated) after asking.
 #   CONTROL=edge ./Electric-Sheep-Nano.command    Canny edges instead of estimated depth
 #   STEPS=2 ./Electric-Sheep-Nano.command         2 of the 4 distilled steps (faster; quality unknown)

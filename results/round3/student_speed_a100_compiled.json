@@ -1,0 +1,126 @@
+[
+  {
+    "name": "student_320x192_a100_compiled",
+    "group": "speed320",
+    "student_steps": 1,
+    "lora": "edge_student.safetensors",
+    "compiled": true,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 320,
+      "height": 192,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 60,
+    "text_tokens": 652,
+    "prompt_cache_ms": 39.0,
+    "ms_per_latent": 25.6,
+    "fps": 156.38,
+    "ms": {
+      "encode": 6.67,
+      "denoise": 11.59,
+      "replay": 0.0,
+      "decode": 6.42
+    },
+    "passes_per_call": 1,
+    "frames": 61,
+    "flicker": 1.369,
+    "follow": 0.94,
+    "peak_gb": 6.08
+  },
+  {
+    "name": "student_448x256_a100_compiled",
+    "group": "speed448",
+    "student_steps": 1,
+    "lora": "edge_student.safetensors",
+    "compiled": true,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 112,
+    "text_tokens": 652,
+    "prompt_cache_ms": 39.3,
+    "ms_per_latent": 28.3,
+    "fps": 141.28,
+    "ms": {
+      "encode": 7.16,
+      "denoise": 13.55,
+      "replay": 0.0,
+      "decode": 6.53
+    },
+    "passes_per_call": 1,
+    "frames": 61,
+    "flicker": 1.227,
+    "follow": 0.947,
+    "peak_gb": 6.12
+  },
+  {
+    "name": "student_640x352_a100_compiled",
+    "group": "speed640",
+    "student_steps": 1,
+    "lora": "edge_student.safetensors",
+    "compiled": true,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 220,
+    "text_tokens": 654,
+    "prompt_cache_ms": 38.2,
+    "ms_per_latent": 30.6,
+    "fps": 130.91,
+    "ms": {
+      "encode": 7.8,
+      "denoise": 14.99,
+      "replay": 0.0,
+      "decode": 6.5
+    },
+    "passes_per_call": 1,
+    "frames": 61,
+    "flicker": 1.146,
+    "follow": 0.955,
+    "peak_gb": 6.22
+  },
+  {
+    "name": "student_832x480_a100_compiled",
+    "group": "speed832",
+    "student_steps": 1,
+    "lora": "edge_student.safetensors",
+    "compiled": true,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 832,
+      "height": 480,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "tokens_per_latent": 390,
+    "text_tokens": 654,
+    "prompt_cache_ms": 37.5,
+    "ms_per_latent": 37.1,
+    "fps": 107.83,
+    "ms": {
+      "encode": 9.55,
+      "denoise": 19.37,
+      "replay": 0.0,
+      "decode": 6.62
+    },
+    "passes_per_call": 1,
+    "frames": 61,
+    "flicker": 1.008,
+    "follow": 0.965,
+    "peak_gb": 6.37
+  }
+]

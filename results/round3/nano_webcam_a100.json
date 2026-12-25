@@ -1,0 +1,178 @@
+[
+  {
+    "name": "depth_4step",
+    "group": "depth",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed.",
+    "config": {
+      "control": "depth",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.17,
+    "ms_per_4_frames": 393.2,
+    "ms_per_group": {
+      "control_encode": 14.0,
+      "control_and_replay_passes": 125.7,
+      "denoise_passes": 245.8,
+      "decode": 6.9
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 15.44,
+    "frames": 61,
+    "flicker_vs_clip": 0.609,
+    "peak_gb": 17.67
+  },
+  {
+    "name": "depth_2step",
+    "group": "depth",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed.",
+    "config": {
+      "control": "depth",
+      "steps": 2
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 14.79,
+    "ms_per_4_frames": 270.5,
+    "ms_per_group": {
+      "control_encode": 12.9,
+      "control_and_replay_passes": 126.2,
+      "denoise_passes": 123.5,
+      "decode": 7.0
+    },
+    "passes_per_group": 4,
+    "set_prompt_s": 13.86,
+    "frames": 61,
+    "flicker_vs_clip": 0.705,
+    "peak_gb": 18.22
+  },
+  {
+    "name": "depth_4step_w3",
+    "group": "depth",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed.",
+    "config": {
+      "control": "depth",
+      "steps": 4,
+      "window": 3
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 11.43,
+    "ms_per_4_frames": 349.9,
+    "ms_per_group": {
+      "control_encode": 12.1,
+      "control_and_replay_passes": 113.6,
+      "denoise_passes": 216.6,
+      "decode": 6.9
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 13.75,
+    "frames": 61,
+    "flicker_vs_clip": 0.614,
+    "peak_gb": 17.26
+  },
+  {
+    "name": "edge_4step",
+    "group": "edge",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed.",
+    "config": {
+      "control": "edge",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.26,
+    "ms_per_4_frames": 390.0,
+    "ms_per_group": {
+      "control_encode": 10.2,
+      "control_and_replay_passes": 125.7,
+      "denoise_passes": 246.2,
+      "decode": 7.0
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 13.64,
+    "frames": 61,
+    "flicker_vs_clip": 0.639,
+    "peak_gb": 18.22
+  },
+  {
+    "name": "edge_2step",
+    "group": "edge",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed.",
+    "config": {
+      "control": "edge",
+      "steps": 2
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 15.01,
+    "ms_per_4_frames": 266.5,
+    "ms_per_group": {
+      "control_encode": 9.8,
+      "control_and_replay_passes": 125.8,
+      "denoise_passes": 123.2,
+      "decode": 6.9
+    },
+    "passes_per_group": 4,
+    "set_prompt_s": 13.62,
+    "frames": 61,
+    "flicker_vs_clip": 0.687,
+    "peak_gb": 18.22
+  },
+  {
+    "name": "depth_4step_anime",
+    "group": "style",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, anime style, cel shaded, clean line art.",
+    "config": {
+      "control": "depth",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.21,
+    "ms_per_4_frames": 391.7,
+    "ms_per_group": {
+      "control_encode": 11.9,
+      "control_and_replay_passes": 126.0,
+      "denoise_passes": 246.2,
+      "decode": 6.8
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 13.65,
+    "frames": 61,
+    "flicker_vs_clip": 0.587,
+    "peak_gb": 18.22
+  },
+  {
+    "name": "depth_4step_pixar",
+    "group": "style",
+    "engine": "nano-sim-transfer",
+    "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, 3D animated film style, Pixar-like character, soft lighting.",
+    "config": {
+      "control": "depth",
+      "steps": 4
+    },
+    "device": "cuda",
+    "dtype": "torch.bfloat16",
+    "fps": 10.19,
+    "ms_per_4_frames": 392.6,
+    "ms_per_group": {
+      "control_encode": 12.5,
+      "control_and_replay_passes": 126.1,
+      "denoise_passes": 246.2,
+      "decode": 7.0
+    },
+    "passes_per_group": 6,
+    "set_prompt_s": 13.67,
+    "frames": 61,
+    "flicker_vs_clip": 0.541,
+    "peak_gb": 18.22
+  }
+]
