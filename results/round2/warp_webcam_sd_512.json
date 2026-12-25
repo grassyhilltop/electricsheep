@@ -1,0 +1,67 @@
+{
+ "input": "/content/clips/webcam_person.mp4",
+ "frames": 121,
+ "size": [
+  512,
+  512
+ ],
+ "valid_fraction": 0.981,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 1.321,
+   "flicker": 1.0
+  },
+  "sd_512_depth_bank_2step": {
+   "warp_error": 5.235,
+   "flicker": 1.58
+  },
+  "sd_512_depth_bank_all_layers": {
+   "warp_error": 2.54,
+   "flicker": 1.018
+  },
+  "sd_512_depth_bank_anchor_prev": {
+   "warp_error": 2.878,
+   "flicker": 1.114
+  },
+  "sd_512_depth_bank_feedback": {
+   "warp_error": 3.029,
+   "flicker": 1.132
+  },
+  "sd_512_depth_bank_prev": {
+   "warp_error": 3.199,
+   "flicker": 1.214
+  },
+  "sd_512_depth_bank_s1.0": {
+   "warp_error": 4.108,
+   "flicker": 1.406
+  },
+  "sd_512_depth_fixednoise": {
+   "warp_error": 3.769,
+   "flicker": 1.372
+  },
+  "sd_512_depth": {
+   "warp_error": 20.503,
+   "flicker": 6.049
+  },
+  "sd_512_plain_img2img": {
+   "warp_error": 22.76,
+   "flicker": 6.6
+  },
+  "sd_style_anime": {
+   "warp_error": 3.354,
+   "flicker": 1.244
+  },
+  "sd_style_clay": {
+   "warp_error": 3.421,
+   "flicker": 1.274
+  },
+  "sd_style_cyberpunk": {
+   "warp_error": 3.383,
+   "flicker": 1.211
+  },
+  "sd_style_watercolor": {
+   "warp_error": 3.316,
+   "flicker": 1.233
+  }
+ }
+}

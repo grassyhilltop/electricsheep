@@ -1,0 +1,52 @@
+[
+ {
+  "name": "depth_4step",
+  "group": "depth",
+  "control": "depth",
+  "steps": 4,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed."
+ },
+ {
+  "name": "depth_2step",
+  "group": "depth",
+  "control": "depth",
+  "steps": 2,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed."
+ },
+ {
+  "name": "depth_4step_w3",
+  "group": "depth",
+  "control": "depth",
+  "steps": 4,
+  "window": 3,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed."
+ },
+ {
+  "name": "edge_4step",
+  "group": "edge",
+  "control": "edge",
+  "steps": 4,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed."
+ },
+ {
+  "name": "edge_2step",
+  "group": "edge",
+  "control": "edge",
+  "steps": 2,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, realistic, detailed."
+ },
+ {
+  "name": "depth_4step_anime",
+  "group": "style",
+  "control": "depth",
+  "steps": 4,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, anime style, cel shaded, clean line art."
+ },
+ {
+  "name": "depth_4step_pixar",
+  "group": "style",
+  "control": "depth",
+  "steps": 4,
+  "prompt": "A young woman with long dark hair and a grey sweater sits at a wooden desk behind a laptop and waves at the camera. A bookshelf and a green plant stand behind her. Soft daylight from a window, 3D animated film style, Pixar-like character, soft lighting."
+ }
+]

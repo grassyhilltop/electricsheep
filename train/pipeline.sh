@@ -14,6 +14,7 @@ P_TEACH=${P_TEACH:-$(( MEM > 60000 ? 6 : (MEM > 30000 ? 4 : 2) ))}; P_CLIP=${P_C
 NCLIPS=${NCLIPS:-32}; FRAMES=${FRAMES:-41}; TFRAMES=${TFRAMES:-37}; STYLES=${STYLES:-anime,pixar,comic,clay}
 HOLD=${HOLD:-clip_000,clip_001}; ITERS=${ITERS:-4000}
 L16=${L16:-0,1,2,3,5,7,9,11,13,15,17,19,21,23,25,27}
+TDIR=${TDIR:-$DATA/teacher}; LNAME=${LNAME:-full}     # teacher records and the adapter's name: a second run can sit beside the first
 cd "$ES"
 case ${1:-} in
   speed)
@@ -30,15 +31,15 @@ case ${1:-} in
     log "grid done" ;;
   teacher)
     log "teacher start ($P_TEACH procs, styles $STYLES)"
-    pids=(); for k in $(seq 0 $((P_TEACH - 1))); do python3 train/make_teacher.py --clips $DATA/clips --out $DATA/teacher --frames $TFRAMES --styles "$STYLES" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} --sizes "${SIZES:-448x256,832x480}" --styles-per-clip ${SPC:-2} --shard $k/$P_TEACH > $OUT/teacher_$k.log 2>&1 & pids+=($!); done; wait "${pids[@]}"
-    log "teacher done: $(ls $DATA/teacher/*.npz 2>/dev/null | wc -l) records" ;;
+    pids=(); for k in $(seq 0 $((P_TEACH - 1))); do python3 train/make_teacher.py --clips $DATA/clips --out $TDIR --frames $TFRAMES --styles "$STYLES" --guidance ${GUIDANCE:-5} --strength ${STRENGTH:-0.75} --sizes "${SIZES:-448x256,832x480}" --styles-per-clip ${SPC:-2} --shard $k/$P_TEACH > $OUT/teacher_$k.log 2>&1 & pids+=($!); done; wait "${pids[@]}"
+    log "teacher done: $(ls $TDIR/*.npz 2>/dev/null | wc -l) records" ;;
   distill)
     log "distill full start"
-    python3 train/distill.py --data $DATA/teacher --out $OUT/lora/full.safetensors --iters $ITERS --holdout "$HOLD" ${SIZES:+--sizes "$SIZES"} ${DISTILL_ARGS:-} > $OUT/distill_full.log 2>&1
-    log "distill full done: $(tail -2 $OUT/distill_full.log | head -1 | cut -c1-80)" ;;
+    python3 train/distill.py --data $TDIR --out $OUT/lora/$LNAME.safetensors --iters $ITERS --holdout "$HOLD" ${SIZES:+--sizes "$SIZES"} ${DISTILL_ARGS:-} > $OUT/distill_$LNAME.log 2>&1
+    log "distill $LNAME done: $(tail -2 $OUT/distill_$LNAME.log | head -1 | cut -c1-80)" ;;
   pruned)
     log "distill pruned start"
-    python3 train/distill.py --data $DATA/teacher --out $OUT/lora/pruned16.safetensors --iters $ITERS --layers "$L16" --holdout "$HOLD" ${SIZES:+--sizes "$SIZES"} ${DISTILL_ARGS:-} > $OUT/distill_pruned.log 2>&1
+    python3 train/distill.py --data $TDIR --out $OUT/lora/pruned16.safetensors --iters $ITERS --layers "$L16" --holdout "$HOLD" ${SIZES:+--sizes "$SIZES"} ${DISTILL_ARGS:-} > $OUT/distill_pruned.log 2>&1
     log "distill pruned done: $(tail -2 $OUT/distill_pruned.log | head -1 | cut -c1-80)" ;;
   eval)
     log "eval start"

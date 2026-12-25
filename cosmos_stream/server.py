@@ -362,7 +362,7 @@ def student_sigmas(cfg, meta: dict):
 
 def build_engine(args):
     from .engine import StreamConfig
-    cfg = StreamConfig(width=args.width, height=args.height, steps=args.steps, strength=args.strength, chunk=args.chunk,
+    cfg = StreamConfig(width=args.width, height=args.height, steps=args.steps or 4, strength=args.strength, chunk=args.chunk,
                        feedback=args.feedback, key_steps=args.key_steps, key_strength=args.key_strength,
                        key_guidance=args.key_guidance, fps=args.fps, skip_static=args.skip_static, motion_noise=args.motion_noise)
     if args.engine == "mock":
@@ -370,7 +370,7 @@ def build_engine(args):
         return eng
     if args.engine in ("nano", "nano-mlx"):
         from .transfer_engine import TransferConfig
-        tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps, 4), control=args.control, fps=args.fps)
+        tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps or 4, 4), control=args.control, fps=args.fps)
         if args.engine == "nano-mlx":
             from .mlx_transfer import TransferStreamMLX
             return TransferStreamMLX(args.model, args.taehv, tcfg, dtype=args.dtype)
@@ -381,7 +381,7 @@ def build_engine(args):
     if args.engine == "sd":
         from .sd_engine import SDConfig, SDTurboStream
         w, h = max(256, args.width // 64 * 64), max(256, args.height // 64 * 64)
-        return SDTurboStream(SDConfig(width=w, height=h, steps=min(args.steps, 4), strength=args.sd_strength, feedback=0.0), device=args.device)
+        return SDTurboStream(SDConfig(width=w, height=h, steps=min(args.steps or 1, 4), strength=args.sd_strength, feedback=0.0), device=args.device)
     lora = args.lora if (args.lora and Path(args.lora).exists()) else None
     if args.engine == "mlx":
         from .mlx_engine import CosmosStreamMLX
@@ -393,7 +393,7 @@ def build_engine(args):
         eng = CosmosStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, lora=lora, low_vram=args.low_vram)
     if eng.lora_meta:        # a distilled student: its noise levels, short window, pruned layers, one pass per frame group
         from .lora import apply_meta
-        apply_meta(cfg, eng.lora_meta, steps=min(args.steps, 2), cache=args.cache)
+        apply_meta(cfg, eng.lora_meta, steps=min(args.steps or 1, 2), cache=args.cache)
         cfg.strength = cfg.sigmas[0]; cfg.steps = len(cfg.sigmas)
     else:
         cfg.cache = "replay" if args.cache == "last_step" and not args.fast else args.cache
@@ -428,7 +428,8 @@ def main():
     ap.add_argument("--fast", action="store_true", help="without a student: 1 step, no extra cache pass, short window")
     ap.add_argument("--compile", action="store_true", help="torch.compile the pass (CUDA: records CUDA graphs)")
     ap.add_argument("--skip-static", type=float, default=0.0); ap.add_argument("--motion-noise", type=float, default=0.0)
-    ap.add_argument("--steps", type=int, default=4); ap.add_argument("--strength", type=float, default=0.55)
+    ap.add_argument("--steps", type=int, default=None, help="passes per frame group; default 1 for the student and for sd, 4 otherwise")
+    ap.add_argument("--strength", type=float, default=0.55)
     ap.add_argument("--feedback", type=float, default=0.3)
     ap.add_argument("--chunk", type=int, default=1)
     ap.add_argument("--key-steps", type=int, default=20); ap.add_argument("--key-strength", type=float, default=0.7)

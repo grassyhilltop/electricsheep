@@ -1,0 +1,14 @@
+{
+ "gpu": "Tesla T4",
+ "torch": "2.15.0+cu132",
+ "tokens": 112,
+ "context_tokens": 900,
+ "layers": 28,
+ "dtype": "torch.float16",
+ "eager_ms": 50.07,
+ "compile_ms": 27.05,
+ "compile_build_s": 61.1,
+ "compile_rel_err": 0.003515401156619191,
+ "torch_tensorrt": "2.15.0",
+ "trt_error": "RuntimeError: TensorRT could not build the engine: IBuilder::buildEngineWithConfig: Error Code 3: API Usage Error ((Unnamed Layer* 118) [AttentionInput]: IAttention must be used on GPUs with CUDA capability 8.0 or higher In validate at /_src/optimizer/api/layers/attentionInputLayer.cpp:119)"
+}

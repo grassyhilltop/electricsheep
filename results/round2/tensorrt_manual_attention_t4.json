@@ -1,0 +1,15 @@
+{
+ "gpu": "Tesla T4",
+ "torch": "2.15.0+cu132",
+ "manual_attention": true,
+ "tokens": 112,
+ "context_tokens": 900,
+ "layers": 28,
+ "dtype": "torch.float16",
+ "eager_ms": 54.46,
+ "compile_error": "RuntimeError: skipped",
+ "torch_tensorrt": "2.15.0",
+ "trt_build_s": 55.4,
+ "trt_ms": 25.53,
+ "trt_rel_err": 0.009098666720092297
+}

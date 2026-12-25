@@ -1,0 +1,320 @@
+[
+  {
+    "name": "sd_640_plain_img2img",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "control": "none",
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.6
+    },
+    "device": "cuda",
+    "fps": 8.04,
+    "ms_per_frame": 124.3,
+    "ms": {
+      "encode_and_depth": 16.31,
+      "unet_and_controlnet": 87.48,
+      "decode": 19.54
+    },
+    "frames": 97,
+    "flicker": 58.29,
+    "follow": 0.852,
+    "peak_gb": 3.24
+  },
+  {
+    "name": "sd_640_depth",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 6.08,
+    "ms_per_frame": 164.6,
+    "ms": {
+      "encode_and_depth": 17.27,
+      "unet_and_controlnet": 126.29,
+      "decode": 20.03
+    },
+    "frames": 97,
+    "flicker": 106.174,
+    "follow": 0.616,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_fixednoise",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "none",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.95,
+    "ms_per_frame": 168.2,
+    "ms": {
+      "encode_and_depth": 17.61,
+      "unet_and_controlnet": 129.26,
+      "decode": 20.35
+    },
+    "frames": 97,
+    "flicker": 7.333,
+    "follow": 0.615,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_bank_prev",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 6.12,
+    "ms_per_frame": 163.5,
+    "ms": {
+      "encode_and_depth": 17.01,
+      "unet_and_controlnet": 125.76,
+      "decode": 19.73
+    },
+    "frames": 97,
+    "flicker": 5.76,
+    "follow": 0.614,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_bank_anchor_prev",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 6.0,
+    "ms_per_frame": 166.7,
+    "ms": {
+      "encode_and_depth": 17.09,
+      "unet_and_controlnet": 128.98,
+      "decode": 19.7
+    },
+    "frames": 97,
+    "flicker": 4.443,
+    "follow": 0.545,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_bank_all_layers",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.23,
+    "ms_per_frame": 191.4,
+    "ms": {
+      "encode_and_depth": 17.06,
+      "unet_and_controlnet": 153.59,
+      "decode": 19.74
+    },
+    "frames": 97,
+    "flicker": 3.784,
+    "follow": 0.54,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_bank_feedback",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.8,
+      "feedback": 0.3
+    },
+    "device": "cuda",
+    "fps": 6.0,
+    "ms_per_frame": 166.7,
+    "ms": {
+      "encode_and_depth": 17.11,
+      "unet_and_controlnet": 128.94,
+      "decode": 19.67
+    },
+    "frames": 97,
+    "flicker": 4.783,
+    "follow": 0.473,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_bank_s1.0",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 5.97,
+    "ms_per_frame": 167.6,
+    "ms": {
+      "encode_and_depth": 17.17,
+      "unet_and_controlnet": 129.72,
+      "decode": 19.77
+    },
+    "frames": 97,
+    "flicker": 7.231,
+    "follow": 0.402,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_640_depth_bank_2step",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.9,
+      "steps": 2
+    },
+    "device": "cuda",
+    "fps": 3.24,
+    "ms_per_frame": 308.7,
+    "ms": {
+      "encode_and_depth": 17.41,
+      "unet_and_controlnet": 270.07,
+      "decode": 20.19
+    },
+    "frames": 97,
+    "flicker": 5.574,
+    "follow": 0.277,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_style_anime",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "anime film still, studio ghibli style, cel shading, clean line art, vibrant colors, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 6.08,
+    "ms_per_frame": 164.3,
+    "ms": {
+      "encode_and_depth": 16.88,
+      "unet_and_controlnet": 126.96,
+      "decode": 19.56
+    },
+    "frames": 97,
+    "flicker": 9.545,
+    "follow": 0.426,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_style_watercolor",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "watercolor painting, soft washes, paper texture, loose brushwork, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 5.87,
+    "ms_per_frame": 170.4,
+    "ms": {
+      "encode_and_depth": 17.43,
+      "unet_and_controlnet": 131.68,
+      "decode": 20.26
+    },
+    "frames": 97,
+    "flicker": 7.637,
+    "follow": 0.374,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_style_clay",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "claymation, plasticine stop motion, handmade clay figures, studio lighting, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 5.81,
+    "ms_per_frame": 172.0,
+    "ms": {
+      "encode_and_depth": 17.4,
+      "unet_and_controlnet": 133.28,
+      "decode": 20.29
+    },
+    "frames": 97,
+    "flicker": 6.445,
+    "follow": 0.295,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "sd_style_cyberpunk",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "cyberpunk, neon lights, rain, night city, cinematic, volumetric light, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 6.01,
+    "ms_per_frame": 166.4,
+    "ms": {
+      "encode_and_depth": 17.08,
+      "unet_and_controlnet": 128.63,
+      "decode": 19.74
+    },
+    "frames": 97,
+    "flicker": 6.112,
+    "follow": 0.03,
+    "peak_gb": 3.26
+  }
+]

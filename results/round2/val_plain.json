@@ -1,0 +1,29 @@
+{
+ "lora": null,
+ "records": [
+  "clip_000_anime_448x256.npz",
+  "clip_000_pixar_448x256.npz"
+ ],
+ "runs": {
+  "1step_last_step": {
+   "mse": 0.1822,
+   "mse_first_frame": 0.099,
+   "mse_later_frames": 0.1915
+  },
+  "1step_replay": {
+   "mse": 0.2258,
+   "mse_first_frame": 0.099,
+   "mse_later_frames": 0.2399
+  },
+  "2step_last_step": {
+   "mse": 0.2309,
+   "mse_first_frame": 0.1105,
+   "mse_later_frames": 0.2443
+  },
+  "2step_replay": {
+   "mse": 0.2599,
+   "mse_first_frame": 0.1105,
+   "mse_later_frames": 0.2764
+  }
+ }
+}

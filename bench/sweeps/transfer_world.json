@@ -1,0 +1,30 @@
+[
+ {
+  "name": "world_given_depth_4step",
+  "group": "world",
+  "control": "given",
+  "steps": 4,
+  "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, realistic, detailed."
+ },
+ {
+  "name": "world_given_depth_2step",
+  "group": "world",
+  "control": "given",
+  "steps": 2,
+  "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, realistic, detailed."
+ },
+ {
+  "name": "world_edge_4step",
+  "group": "world",
+  "control": "edge",
+  "steps": 4,
+  "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, realistic, detailed."
+ },
+ {
+  "name": "world_given_depth_anime",
+  "group": "world",
+  "control": "given",
+  "steps": 4,
+  "prompt": "A cozy living room. A person in a purple sweater stands beside a wooden table and waves an arm. A red ball bounces on the table next to a white mug. A blue sofa stands by the wall, a green potted plant in the corner, a yellow box on the wooden floor. Warm daylight, anime style, cel shaded, clean line art."
+ }
+]

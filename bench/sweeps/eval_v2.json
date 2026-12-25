@@ -1,0 +1,92 @@
+[
+ {
+  "name": "pixar_1pass_352",
+  "width": 640,
+  "height": 352,
+  "style": "pixar",
+  "group": "v2_352",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "anime_1pass_352",
+  "width": 640,
+  "height": 352,
+  "style": "anime",
+  "group": "v2_352",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "comic_1pass_352",
+  "width": 640,
+  "height": 352,
+  "style": "comic",
+  "group": "v2_352",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "pixar_2step_352",
+  "width": 640,
+  "height": 352,
+  "style": "pixar",
+  "group": "v2_352",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 2
+ },
+ {
+  "name": "photo_1pass_352",
+  "width": 640,
+  "height": 352,
+  "style": "photo",
+  "group": "v2_352",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "pixar_1pass_480",
+  "width": 832,
+  "height": 480,
+  "style": "pixar",
+  "group": "v2_480",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "pixar_1pass_256",
+  "width": 448,
+  "height": 256,
+  "style": "pixar",
+  "group": "v2_256",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "anime_1pass_480",
+  "width": 832,
+  "height": 480,
+  "style": "anime",
+  "group": "v2_480",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ },
+ {
+  "name": "anime_1pass_256",
+  "width": 448,
+  "height": 256,
+  "style": "anime",
+  "group": "v2_256",
+  "scene": "A person sits facing the camera in a room, as seen by a webcam.",
+  "fps": 24,
+  "student": 1
+ }
+]

@@ -1,0 +1,27 @@
+{
+ "input": "/content/clips/webcam_person.mp4",
+ "frames": 121,
+ "size": [
+  640,
+  352
+ ],
+ "valid_fraction": 0.991,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 1.095,
+   "flicker": 1.0
+  },
+  "student_640x352_full_eager": {
+   "warp_error": 3.007,
+   "flicker": 1.285
+  },
+  "student_832x480_full_eager": {
+   "warp_error": 2.537,
+   "flicker": 1.08
+  },
+  "student_448x256_full_eager": {
+   "warp_error": 3.127,
+   "flicker": 1.338
+  }
+ }
+}

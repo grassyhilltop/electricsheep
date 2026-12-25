@@ -1,53 +1,77 @@
-# Electric Sheep: Cosmos 3 as a real-time stream
+# Electric Sheep: real-time restyling of a camera or a 3D scene
 
-Can NVIDIA's Cosmos video model run live, the way StreamDiffusion runs Stable Diffusion? This repository restructures
-**Cosmos3-Edge** (4 B parameters) into a streaming video-to-video engine, measures it, and ships a studio page, a Mac
-launcher and a Colab notebook.
+Can a video diffusion model restyle a live picture the way StreamDiffusion does with Stable Diffusion? This repository
+holds three stream engines behind one server and one studio page, the measurements, and double-click launchers for a Mac.
 
-**Site, clips and write-up: https://grassyhilltop.github.io/electricsheep/** · [studio](https://grassyhilltop.github.io/electricsheep/docs/studio.html) · [Colab notebook](https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb)
+**Site, clips and write-up: https://grassyhilltop.github.io/electricsheep/** · [studio](https://grassyhilltop.github.io/electricsheep/docs/studio.html) · [Colab notebook](https://colab.research.google.com/github/grassyhilltop/electricsheep/blob/main/colab/electricsheep_colab.ipynb) · [hand-off notes](docs/HANDOFF.md) · [research notes](docs/RESEARCH.md)
 
-## The answer (24 Dec 2026)
+## Where it stands (25 Dec 2026)
 
-| | |
-|---|---|
-| Speed | **15 to 35 fps at 832 × 480** and up to 41 fps at 448 × 256 on one Colab L4. The stock pipeline does 1.0 and 2.7 fps. |
-| Steadiness | Flicker ratio 1.0 to 1.1 at 480p; output follows the camera (correlation 0.96). |
-| Restyling | **Weak at these speeds.** Edge is not distilled: 1 to 4 unguided steps re-render the camera smoothly with a mild look. A strong restyle needs about 20 guided steps (1 fps) or a distilled model. |
-| Mac | An MLX engine is included and matches PyTorch numerically. **Its speed on a Mac has not been measured**; `mac/Benchmark.command` does that. |
+| Engine | What it is | Measured | Styling | On an M5 Max (estimate, not measured) |
+|---|---|---|---|---|
+| `torch` / `mlx` | **Cosmos3-Edge with a distilled student adapter**: one transformer pass per 4 frames | 49 to 67 fps at 448 × 256 (83 compiled), 50 at 640 × 352, 28 to 31 at 832 × 480 on a Colab T4; warp error 2.5 to 3.0 | STUDENT_STYLING | camera rate at 448 × 256 and 640 × 352; 35 to 80 fps at 832 × 480 |
+| `sd` | **SD-Turbo + depth ControlNet + fixed noise + feature bank**: one UNet pass per frame, no training | warp error 22.8 → 2.5 (camera clip itself: 1.3); 5 to 6 fps on a T4 | strong, set by the prompt | 10 to 15 fps in PyTorch on the Mac GPU |
+| `nano` / `nano-mlx` | **Cosmos3-Nano-Sim-Transfer**: depth or edges in, video generated from noise in 4 distilled steps | NANO_MEASURED | from the caption | 2.5 to 5 fps |
 
-Numbers trace to `results/` (`showcase_webcam.json`, `baseline_stock.json`, and the sweeps).
+Warp error: each output frame is moved along the input clip's optical flow and compared with the next output frame
+(0 to 255); it measures change the camera did not cause (`bench/consistency.py`). Every number traces to `results/`.
 
-| 832 × 480 on an L4, bfloat16 | fps | ms per 4 frames |
-|---|---:|---:|
-| Stock diffusers pipeline, 20 steps, guidance 6 | 1.0 | |
-| Stream, 4 steps, guided, context re-run each step | 2.2 | 1824 |
-| Stream, 4 steps, context re-run each step | 4.7 | 854 |
-| Stream, 4 steps, rolling KV cache | 15.5 | 259 |
-| Stream, 2 steps | 24.6 | 162 |
-| Stream, 1 step | 35.2 | 114 |
+Nothing here has been run on a Mac yet. The Mac column is arithmetic from parameter counts and a published M5 Max
+MLX throughput; `mac/Benchmark.command` replaces it with measurements.
 
 ## Run it
 
-**Mac (Apple Silicon).** Clone, then double-click `mac/Electric-Sheep.command`. The first run builds `.venv` and, after
-asking, downloads 6.8 GB of weights (not gated) to `~/devlocal/models/nvidia/Cosmos3-Edge`; it then opens the studio at
-http://127.0.0.1:8790. `ENGINE=torch` in front switches from MLX to PyTorch on MPS. `mac/Benchmark.command` times five
-settings on the demo clip and writes `results/mac_bench.json`. This path is verified on Linux, not yet on a Mac.
+**Mac (Apple Silicon).** Clone, open `mac/`, double-click:
+
+| Launcher | Runs | First-run download |
+|---|---|---|
+| `Electric-Sheep.command` | Cosmos student on MLX | 6.8 GB, after asking |
+| `Electric-Sheep-SD.command` | SD-Turbo + depth + memory (PyTorch, Mac GPU) | about 4.5 GB; Diffusion Studio's Hugging Face cache is reused if present |
+| `Electric-Sheep-Nano.command` | Nano-Sim-Transfer on MLX | 30 GB, after asking |
+| `Benchmark.command` | times the Cosmos engines on the demo clip, writes `results/mac_bench.json` | |
+
+Each opens the studio at http://127.0.0.1:8790 with four sources: camera, a three.js 3D scene, a demo clip, a video
+file. Options are listed at the top of each launcher (`SIZE=`, `STEPS=`, `ENGINE=torch`, …).
 
 **Colab.** Open `colab/electricsheep_colab.ipynb`, pick a GPU runtime, run all, click the printed link. It opens the
-studio page connected to that GPU through a Cloudflare tunnel. The token rides after the `#` of the link and is only
-ever sent inside the WebSocket.
+studio connected to that GPU through a Cloudflare tunnel. The token rides after the `#` of the link and is only ever
+sent inside the WebSocket.
 
 **Anywhere with the weights.**
 
 ```bash
-python -m cosmos_stream.server --model <Cosmos3-Edge dir> --taehv <taehv dir>   # --engine mlx | torch | mock
+python -m cosmos_stream.server --engine torch --model <Cosmos3-Edge dir> --taehv <taehv dir> --lora weights/edge_student.safetensors
 ```
 
 ```bash
-python bench/stream_bench.py --video clip.mp4 --out out --sweep bench/sweeps/showcase.json
+python -m cosmos_stream.server --engine sd
 ```
 
-## How it works
+```bash
+python bench/ws_client.py --video clip.mp4        # a headless stand-in for the studio page
+```
+
+## The three routes
+
+**Cosmos student.** Cosmos3-Edge needs about 20 guided steps. `train/` distils it: a slow teacher (3 frame groups
+denoised jointly, 20 guided steps) makes targets from generated webcam-like clips, and a rank-32 adapter on the
+generation tower learns to land there in one pass while rolling through its own short KV cache. 15 minutes on a T4;
+the adapter is 46 MB (`weights/edge_student.safetensors`). The student keeps the teacher's look, so the teacher's
+settings decide the styling.
+
+**SD-Turbo with a memory.** `cosmos_stream/sd_engine.py` keeps StreamDiffusion's frame-by-frame core and adds what
+makes it hold still: a depth ControlNet for structure, the same noise every frame, and self-attention that also reads
+the features of the first and the previous frame (StreamV2V's feature bank). Fixed noise does most of the work, the
+bank the rest.
+
+**Nano-Sim-Transfer.** NVIDIA's own distilled, causal Cosmos 3. It takes no picture, only a control video (depth,
+edges, blur, segmentation) and a caption, which is exactly "a 3D scene drives the model". `transfer_engine.py` and
+`mlx_transfer.py` follow NVIDIA's reference code (`docs/NANO_SIM_TRANSFER_SPEC.md`).
+
+**A 3D scene as the source.** `docs/world.js` is a small three.js world with a moving camera. The studio sends its
+exact depth beside the colour image, so `sd` and `nano` do not have to estimate it.
+
+## How the Cosmos engine works
 
 Cosmos 3 is a mixture of two transformers: a causal text tower and a generation tower for video latents (one latent
 frame = 4 video frames; 112 tokens at 256p, 390 at 480p). `cosmos_stream/engine.py` keeps the weights and reorders the work:
@@ -67,6 +91,17 @@ in half precision.
 
 ## What did not work
 
+Round two:
+
+* A teacher that denoises one frame group at a time: frames smear even at 20 guided steps. It has to look ahead.
+* A 16-layer student: 1.5 times faster, faces smear.
+* An extra cache pass or a second step for the student: slower, no better.
+* SD-Turbo with fresh noise per frame: a different person in every frame, with or without depth control.
+* TensorRT's fused attention on a T4 (needs Ampere or newer); written out by hand it is 6% faster than `torch.compile`.
+* A 3D scene's depth over the camera's whole near-to-far range: nearly black, and the ControlNet invents a room.
+
+Round one (plain model):
+
 * StreamDiffusion's "self-negative" residual guidance: unstable here, the error feeds back through the history.
 * Reusing the last denoising step's keys as the cache: 17% faster, speckled textures.
 * Carrying 90 to 100% of the previous output forward to hold the style: faces ghost.
@@ -75,26 +110,31 @@ in half precision.
 
 ## Next
 
-1. Run `mac/Benchmark.command` on the M5 Max: the one missing measurement.
-2. Distil Edge into a causal 4-step model. NVIDIA's recipe for Nano (Cosmos3-Nano-Sim-Transfer) is public in
-   `nvidia/cosmos-framework`; that is what would restore prompt-driven style at these speeds.
-3. Condition on edges or depth (which Diffusion Studio already computes) instead of noised pixels.
+1. Run the launchers and `mac/Benchmark.command` on the M5 Max: no Mac number has been measured.
+2. NANO_NEXT
+3. Put the feature bank into Diffusion Studio's Core ML graphs (self-attention features as graph inputs and outputs).
+4. A student trained with a distribution-matching or adversarial loss, for sharper 2 to 4 step results.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `cosmos_stream/engine.py`, `mlx_engine.py` | the stream engine in PyTorch (CUDA, MPS, CPU) and MLX |
-| `cosmos_stream/server.py`, `docs/studio.html` | WebSocket server and the studio page (also on GitHub Pages) |
-| `mac/` | double-click launcher, benchmark, requirements |
+| `cosmos_stream/engine.py`, `mlx_engine.py`, `lora.py` | the Cosmos stream engine in PyTorch and MLX, and the student adapter |
+| `cosmos_stream/sd_engine.py`, `depth.py` | SD-Turbo + depth ControlNet + feature bank; depth and edge maps |
+| `cosmos_stream/transfer_engine.py`, `mlx_transfer.py` | Nano-Sim-Transfer in PyTorch and MLX |
+| `cosmos_stream/server.py`, `docs/studio.html`, `docs/world.js` | WebSocket server, the studio page, the 3D scene |
+| `train/` | clips, teacher, distillation, validation (`pipeline.sh` runs the stages) |
+| `mac/` | launchers, benchmark, requirements |
 | `colab/`, `cloud/` | the notebook; scripts to run a guarded Colab VM from an agent (`cloud/cx.sh`) |
-| `bench/`, `tests/`, `results/` | benchmarks and sweeps, parity test, every measured number |
+| `bench/`, `tests/`, `results/` | benchmarks and sweeps, parity tests, every measured number |
+| `weights/` | the student adapter (46 MB) and a 16-layer variant (faster, worse on faces) |
 
 ## Notes
 
 * **Diffusion Studio** (SD-Turbo with depth and canny ControlNets on Core ML) lives in the private repository
   `grassyhilltop/tiny-cua`, branch `rlvr-transfer-eval`, under `demo/fast-eyes/dev/research/diffusion/live/`.
 * Colab runs follow `tiny-cua/docs/COLAB.md`: every VM has a hard cap and an idle release, tokens are never printed.
-  This work used 4.0 compute units (about US$0.40).
-* Weights: Cosmos3-Edge is under OpenMDW 1.1; TAEHV is MIT. No weights are stored here. The demo clip in
-  `docs/media/` was generated with Cosmos3-Edge.
+  Round one used 4.0 compute units; round two COLAB_R2.
+* Weights: Cosmos3-Edge and Nano-Sim-Transfer are under OpenMDW 1.1; TAEHV and TAESD are MIT; SD-Turbo is under
+  Stability AI's community licence. Only the student adapter is stored here. The people in the clips under
+  `docs/media/` were generated with Cosmos3-Edge; nobody real appears.

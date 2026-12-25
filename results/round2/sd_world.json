@@ -1,0 +1,200 @@
+[
+  {
+    "name": "w_depth_fresh_noise",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 4.61,
+    "ms_per_frame": 216.9,
+    "ms": {
+      "encode_and_depth": 23.02,
+      "unet_and_controlnet": 166.98,
+      "decode": 25.58
+    },
+    "frames": 97,
+    "flicker": 76.488,
+    "follow": 0.632,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "w_depth_fixed_noise",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "none",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 2.67,
+    "ms_per_frame": 374.7,
+    "ms": {
+      "encode_and_depth": 44.7,
+      "unet_and_controlnet": 286.56,
+      "decode": 42.23
+    },
+    "frames": 97,
+    "flicker": 15.694,
+    "follow": 0.647,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "w_depth_bank",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 2.6,
+    "ms_per_frame": 384.7,
+    "ms": {
+      "encode_and_depth": 45.05,
+      "unet_and_controlnet": 295.95,
+      "decode": 42.51
+    },
+    "frames": 97,
+    "flicker": 10.238,
+    "follow": 0.596,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "w_depth_bank_all_layers",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 2.53,
+    "ms_per_frame": 395.1,
+    "ms": {
+      "encode_and_depth": 41.24,
+      "unet_and_controlnet": 313.78,
+      "decode": 39.0
+    },
+    "frames": 97,
+    "flicker": 8.428,
+    "follow": 0.592,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "w_depth_bank_s0.95",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.95
+    },
+    "device": "cuda",
+    "fps": 2.36,
+    "ms_per_frame": 423.5,
+    "ms": {
+      "encode_and_depth": 44.22,
+      "unet_and_controlnet": 336.34,
+      "decode": 41.78
+    },
+    "frames": 97,
+    "flicker": 11.333,
+    "follow": 0.241,
+    "peak_gb": 3.26
+  },
+  {
+    "name": "w_depth_bank_photo",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "a photograph, natural light, sharp focus, realistic, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.9
+    },
+    "device": "cuda",
+    "fps": 2.41,
+    "ms_per_frame": 415.8,
+    "ms": {
+      "encode_and_depth": 43.26,
+      "unet_and_controlnet": 330.56,
+      "decode": 40.83
+    },
+    "frames": 97,
+    "flicker": 10.252,
+    "follow": 0.238,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "w_depth_bank_anime",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "anime film still, studio ghibli style, cel shading, clean line art, vibrant colors, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.9
+    },
+    "device": "cuda",
+    "fps": 2.53,
+    "ms_per_frame": 395.0,
+    "ms": {
+      "encode_and_depth": 40.82,
+      "unet_and_controlnet": 313.72,
+      "decode": 39.29
+    },
+    "frames": 97,
+    "flicker": 16.321,
+    "follow": 0.406,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "w_depth_bank_clay",
+    "group": "world2",
+    "engine": "sd-turbo",
+    "prompt": "claymation, plasticine stop motion, handmade clay figures, studio lighting, a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.9
+    },
+    "device": "cuda",
+    "fps": 2.34,
+    "ms_per_frame": 426.6,
+    "ms": {
+      "encode_and_depth": 44.65,
+      "unet_and_controlnet": 338.81,
+      "decode": 42.03
+    },
+    "frames": 97,
+    "flicker": 12.177,
+    "follow": 0.278,
+    "peak_gb": 3.26
+  }
+]

@@ -1,0 +1,542 @@
+[
+  {
+    "name": "sd_512_plain_img2img",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "control": "none",
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.6
+    },
+    "device": "cuda",
+    "fps": 9.01,
+    "ms_per_frame": 111.0,
+    "ms": {
+      "encode_and_depth": 15.73,
+      "unet_and_controlnet": 76.09,
+      "decode": 18.28
+    },
+    "frames": 61,
+    "flicker": 6.55,
+    "follow": 0.849,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_512_depth",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 6.38,
+    "ms_per_frame": 156.7,
+    "ms": {
+      "encode_and_depth": 30.4,
+      "unet_and_controlnet": 106.78,
+      "decode": 18.6
+    },
+    "frames": 61,
+    "flicker": 5.996,
+    "follow": 0.783,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_fixednoise",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "none",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 6.29,
+    "ms_per_frame": 158.9,
+    "ms": {
+      "encode_and_depth": 30.81,
+      "unet_and_controlnet": 108.37,
+      "decode": 18.72
+    },
+    "frames": 61,
+    "flicker": 1.396,
+    "follow": 0.822,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_bank_prev",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 6.2,
+    "ms_per_frame": 161.4,
+    "ms": {
+      "encode_and_depth": 29.33,
+      "unet_and_controlnet": 112.37,
+      "decode": 18.75
+    },
+    "frames": 61,
+    "flicker": 1.24,
+    "follow": 0.823,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_bank_anchor_prev",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.97,
+    "ms_per_frame": 167.6,
+    "ms": {
+      "encode_and_depth": 30.84,
+      "unet_and_controlnet": 116.69,
+      "decode": 19.12
+    },
+    "frames": 61,
+    "flicker": 1.14,
+    "follow": 0.822,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_bank_all_layers",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.31,
+    "ms_per_frame": 188.5,
+    "ms": {
+      "encode_and_depth": 30.9,
+      "unet_and_controlnet": 137.4,
+      "decode": 19.23
+    },
+    "frames": 61,
+    "flicker": 1.042,
+    "follow": 0.822,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_bank_feedback",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.8,
+      "feedback": 0.3
+    },
+    "device": "cuda",
+    "fps": 5.87,
+    "ms_per_frame": 170.4,
+    "ms": {
+      "encode_and_depth": 29.81,
+      "unet_and_controlnet": 120.22,
+      "decode": 19.47
+    },
+    "frames": 61,
+    "flicker": 1.17,
+    "follow": 0.785,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_bank_s1.0",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 5.71,
+    "ms_per_frame": 175.1,
+    "ms": {
+      "encode_and_depth": 31.77,
+      "unet_and_controlnet": 122.49,
+      "decode": 19.91
+    },
+    "frames": 61,
+    "flicker": 1.45,
+    "follow": 0.703,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_512_depth_bank_2step",
+    "group": "sd512",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.9,
+      "steps": 2
+    },
+    "device": "cuda",
+    "fps": 3.21,
+    "ms_per_frame": 311.5,
+    "ms": {
+      "encode_and_depth": 31.99,
+      "unet_and_controlnet": 258.23,
+      "decode": 20.27
+    },
+    "frames": 61,
+    "flicker": 1.634,
+    "follow": 0.573,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_640_plain_img2img",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "control": "none",
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.6
+    },
+    "device": "cuda",
+    "fps": 7.96,
+    "ms_per_frame": 125.7,
+    "ms": {
+      "encode_and_depth": 16.43,
+      "unet_and_controlnet": 88.73,
+      "decode": 19.6
+    },
+    "frames": 61,
+    "flicker": 9.472,
+    "follow": 0.906,
+    "peak_gb": 3.24
+  },
+  {
+    "name": "sd_640_depth",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "none",
+      "noise": "fresh",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.71,
+    "ms_per_frame": 175.0,
+    "ms": {
+      "encode_and_depth": 31.9,
+      "unet_and_controlnet": 122.45,
+      "decode": 19.77
+    },
+    "frames": 61,
+    "flicker": 8.411,
+    "follow": 0.841,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_fixednoise",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "none",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.65,
+    "ms_per_frame": 177.1,
+    "ms": {
+      "encode_and_depth": 31.27,
+      "unet_and_controlnet": 124.88,
+      "decode": 20.05
+    },
+    "frames": 61,
+    "flicker": 1.716,
+    "follow": 0.855,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_bank_prev",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.57,
+    "ms_per_frame": 179.7,
+    "ms": {
+      "encode_and_depth": 33.04,
+      "unet_and_controlnet": 125.48,
+      "decode": 20.18
+    },
+    "frames": 61,
+    "flicker": 1.49,
+    "follow": 0.856,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_bank_anchor_prev",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.52,
+    "ms_per_frame": 181.2,
+    "ms": {
+      "encode_and_depth": 31.96,
+      "unet_and_controlnet": 128.29,
+      "decode": 19.96
+    },
+    "frames": 61,
+    "flicker": 1.366,
+    "follow": 0.855,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_bank_all_layers",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "bank_max_tokens": 100000,
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.07,
+    "ms_per_frame": 197.2,
+    "ms": {
+      "encode_and_depth": 30.83,
+      "unet_and_controlnet": 145.89,
+      "decode": 19.48
+    },
+    "frames": 61,
+    "flicker": 1.225,
+    "follow": 0.855,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_bank_feedback",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.8,
+      "feedback": 0.3
+    },
+    "device": "cuda",
+    "fps": 5.51,
+    "ms_per_frame": 181.5,
+    "ms": {
+      "encode_and_depth": 32.1,
+      "unet_and_controlnet": 128.42,
+      "decode": 20.06
+    },
+    "frames": 61,
+    "flicker": 1.376,
+    "follow": 0.818,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_bank_s1.0",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 1.0
+    },
+    "device": "cuda",
+    "fps": 5.55,
+    "ms_per_frame": 180.1,
+    "ms": {
+      "encode_and_depth": 31.65,
+      "unet_and_controlnet": 127.64,
+      "decode": 19.87
+    },
+    "frames": 61,
+    "flicker": 1.524,
+    "follow": 0.635,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_640_depth_bank_2step",
+    "group": "sd640",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 640,
+      "height": 384,
+      "bank": "anchor+prev",
+      "strength": 0.9,
+      "steps": 2
+    },
+    "device": "cuda",
+    "fps": 3.16,
+    "ms_per_frame": 316.7,
+    "ms": {
+      "encode_and_depth": 31.83,
+      "unet_and_controlnet": 263.94,
+      "decode": 20.0
+    },
+    "frames": 61,
+    "flicker": 1.724,
+    "follow": 0.697,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "sd_style_anime",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "anime film still, studio ghibli style, cel shading, clean line art, vibrant colors, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.4,
+    "ms_per_frame": 185.2,
+    "ms": {
+      "encode_and_depth": 32.96,
+      "unet_and_controlnet": 130.15,
+      "decode": 21.11
+    },
+    "frames": 61,
+    "flicker": 1.263,
+    "follow": 0.811,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_style_watercolor",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "watercolor painting, soft washes, paper texture, loose brushwork, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.3,
+    "ms_per_frame": 188.5,
+    "ms": {
+      "encode_and_depth": 33.38,
+      "unet_and_controlnet": 132.76,
+      "decode": 21.37
+    },
+    "frames": 61,
+    "flicker": 1.26,
+    "follow": 0.816,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_style_clay",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "claymation, plasticine stop motion, handmade clay figures, studio lighting, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.36,
+    "ms_per_frame": 186.7,
+    "ms": {
+      "encode_and_depth": 32.68,
+      "unet_and_controlnet": 131.86,
+      "decode": 21.13
+    },
+    "frames": 61,
+    "flicker": 1.297,
+    "follow": 0.816,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "sd_style_cyberpunk",
+    "group": "sdstyles",
+    "engine": "sd-turbo",
+    "prompt": "cyberpunk, neon lights, rain, night city, cinematic, volumetric light, a young woman with dark hair in a grey sweater at a desk with a laptop, bookshelf and plant behind her",
+    "config": {
+      "width": 512,
+      "height": 512,
+      "bank": "anchor+prev",
+      "strength": 0.8
+    },
+    "device": "cuda",
+    "fps": 5.25,
+    "ms_per_frame": 190.3,
+    "ms": {
+      "encode_and_depth": 33.76,
+      "unet_and_controlnet": 134.03,
+      "decode": 21.5
+    },
+    "frames": 61,
+    "flicker": 1.244,
+    "follow": 0.801,
+    "peak_gb": 3.27
+  }
+]

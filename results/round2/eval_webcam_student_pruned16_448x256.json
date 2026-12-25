@@ -1,0 +1,190 @@
+[
+  {
+    "name": "pixar_student_1pass_pruned16256",
+    "group": "pixar256",
+    "student_steps": 1,
+    "lora": "pruned16.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 112,
+    "text_tokens": 652,
+    "prompt_cache_ms": 391.1,
+    "ms_per_latent": 42.7,
+    "fps": 93.74,
+    "ms": {
+      "encode": 8.56,
+      "denoise": 26.99,
+      "replay": 0.0,
+      "decode": 6.36
+    },
+    "passes_per_call": 1,
+    "frames": 61,
+    "flicker": 1.379,
+    "follow": 0.932,
+    "peak_gb": 6.0
+  },
+  {
+    "name": "pixar_student_1step_replay_pruned16256",
+    "group": "pixar256",
+    "student_steps": 1,
+    "lora": "pruned16.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24,
+      "cache": "replay"
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 112,
+    "text_tokens": 652,
+    "prompt_cache_ms": 125.5,
+    "ms_per_latent": 63.6,
+    "fps": 62.91,
+    "ms": {
+      "encode": 8.41,
+      "denoise": 26.17,
+      "replay": 21.83,
+      "decode": 6.4
+    },
+    "passes_per_call": 2,
+    "frames": 61,
+    "flicker": 1.429,
+    "follow": 0.923,
+    "peak_gb": 6.0
+  },
+  {
+    "name": "pixar_student_2step_pruned16256",
+    "group": "pixar256",
+    "student_steps": 2,
+    "lora": "pruned16.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 112,
+    "text_tokens": 652,
+    "prompt_cache_ms": 127.5,
+    "ms_per_latent": 88.9,
+    "fps": 44.98,
+    "ms": {
+      "encode": 11.56,
+      "denoise": 66.48,
+      "replay": 0.0,
+      "decode": 9.65
+    },
+    "passes_per_call": 2,
+    "frames": 61,
+    "flicker": 1.117,
+    "follow": 0.913,
+    "peak_gb": 6.0
+  },
+  {
+    "name": "anime_student_1pass_pruned16256",
+    "group": "anime256",
+    "student_steps": 1,
+    "lora": "pruned16.safetensors",
+    "compiled": false,
+    "prompt": "[structured: anime] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 112,
+    "text_tokens": 584,
+    "prompt_cache_ms": 142.7,
+    "ms_per_latent": 40.0,
+    "fps": 100.09,
+    "ms": {
+      "encode": 7.78,
+      "denoise": 25.21,
+      "replay": 0.0,
+      "decode": 6.24
+    },
+    "passes_per_call": 1,
+    "frames": 61,
+    "flicker": 1.381,
+    "follow": 0.931,
+    "peak_gb": 5.99
+  },
+  {
+    "name": "anime_student_1step_replay_pruned16256",
+    "group": "anime256",
+    "student_steps": 1,
+    "lora": "pruned16.safetensors",
+    "compiled": false,
+    "prompt": "[structured: anime] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24,
+      "cache": "replay"
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 112,
+    "text_tokens": 584,
+    "prompt_cache_ms": 94.3,
+    "ms_per_latent": 64.9,
+    "fps": 61.6,
+    "ms": {
+      "encode": 8.23,
+      "denoise": 25.6,
+      "replay": 23.19,
+      "decode": 7.07
+    },
+    "passes_per_call": 2,
+    "frames": 61,
+    "flicker": 1.448,
+    "follow": 0.922,
+    "peak_gb": 5.99
+  },
+  {
+    "name": "anime_student_2step_pruned16256",
+    "group": "anime256",
+    "student_steps": 2,
+    "lora": "pruned16.safetensors",
+    "compiled": false,
+    "prompt": "[structured: anime] A person sits facing the camera in a room, as seen by a webcam.",
+    "config": {
+      "width": 448,
+      "height": 256,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 112,
+    "text_tokens": 584,
+    "prompt_cache_ms": 95.8,
+    "ms_per_latent": 65.2,
+    "fps": 61.31,
+    "ms": {
+      "encode": 8.61,
+      "denoise": 48.84,
+      "replay": 0.0,
+      "decode": 6.99
+    },
+    "passes_per_call": 2,
+    "frames": 61,
+    "flicker": 1.119,
+    "follow": 0.911,
+    "peak_gb": 5.99
+  }
+]

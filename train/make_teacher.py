@@ -27,6 +27,9 @@ ap.add_argument("--key-strength", type=float, default=0.55, help="noise level of
 ap.add_argument("--chunk", type=int, default=3, help="latent frames the teacher denoises jointly (it may look ahead; the student may not)")
 ap.add_argument("--cache", default="exact"); ap.add_argument("--frames", type=int, default=37)
 ap.add_argument("--grid", action="store_true"); ap.add_argument("--save-video", type=int, default=4)
+ap.add_argument("--scenes", default="generic", choices=("generic", "clip"),
+                help="generic: short scene sentences like the live server's, so the style words dominate (a detailed description "
+                     "of the clip pulls the teacher back to a photographic look); clip: each clip's own description")
 ap.add_argument("--model", default="/content/models/Cosmos3-Edge"); ap.add_argument("--taehv", default="/content/models/taehv")
 a = ap.parse_args()
 k, n = map(int, a.shard.split("/"))
@@ -38,6 +41,8 @@ cfg = StreamConfig(steps=a.steps, strength=a.strength, guidance=a.guidance, wind
                    key_steps=a.steps, key_strength=a.key_strength, key_guidance=a.guidance)
 eng = CosmosStream(a.model, a.taehv, cfg)
 clips = sorted(Path(a.clips).glob("clip_*.mp4"))
+GENERIC = ["A person in a room, seen by a webcam.", "A person sits facing the camera in a room, as seen by a webcam.",
+           "A person at a desk, seen by a webcam.", "A person talking to the camera indoors."]
 
 if a.grid:      # which styles can the teacher actually produce? first frame of a few clips, every style
     rows = []
@@ -66,7 +71,8 @@ for ci, c in enumerate(clips):
             if (out / f"{name}.npz").exists():
                 continue
             eng.cfg.width, eng.cfg.height = w, h
-            prompt = structured_prompt(meta["scene"], st, w, h)
+            scene = GENERIC[(ci + si) % len(GENERIC)] if a.scenes == "generic" else meta["scene"]
+            prompt = structured_prompt(scene, st, w, h)
             eng.reset(); eng.gen = torch.Generator(device="cpu").manual_seed(1000 + ci * 10 + si); eng.set_prompt(prompt, negative)
             nf = 1 + 4 * ((a.frames - 1) // 4)
             src = read_video(str(c), w, h, max_frames=nf)
@@ -88,7 +94,7 @@ for ci, c in enumerate(clips):
                     frames.append(eng.decode_latent(z_out).cpu())
             eng._noise = orig
             np.savez(out / f"{name}.npz", z_cam=torch.cat(zc, 1).numpy().astype(np.float16), eps=torch.cat(noises, 1).numpy().astype(np.float16),
-                     z_out=torch.cat(zo, 1).numpy().astype(np.float16), prompt=prompt, style=st, scene=meta["scene"], width=w, height=h,
+                     z_out=torch.cat(zo, 1).numpy().astype(np.float16), prompt=prompt, style=st, scene=scene, width=w, height=h,
                      strength=a.strength, steps=a.steps, guidance=a.guidance, window=a.window, chunk=a.chunk, key_strength=a.key_strength)
             if frames:
                 write_video(str(out / f"{name}.mp4"), torch.cat(frames), 24)

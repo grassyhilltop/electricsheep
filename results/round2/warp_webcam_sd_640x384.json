@@ -1,0 +1,51 @@
+{
+ "input": "/content/clips/webcam_person.mp4",
+ "frames": 121,
+ "size": [
+  640,
+  384
+ ],
+ "valid_fraction": 0.991,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 1.069,
+   "flicker": 1.0
+  },
+  "sd_640_depth_bank_2step": {
+   "warp_error": 3.663,
+   "flicker": 1.65
+  },
+  "sd_640_depth_bank_all_layers": {
+   "warp_error": 2.232,
+   "flicker": 1.189
+  },
+  "sd_640_depth_bank_anchor_prev": {
+   "warp_error": 2.541,
+   "flicker": 1.325
+  },
+  "sd_640_depth_bank_feedback": {
+   "warp_error": 2.619,
+   "flicker": 1.322
+  },
+  "sd_640_depth_bank_prev": {
+   "warp_error": 2.818,
+   "flicker": 1.447
+  },
+  "sd_640_depth_bank_s1.0": {
+   "warp_error": 3.036,
+   "flicker": 1.463
+  },
+  "sd_640_depth_fixednoise": {
+   "warp_error": 3.339,
+   "flicker": 1.674
+  },
+  "sd_640_depth": {
+   "warp_error": 19.067,
+   "flicker": 8.482
+  },
+  "sd_640_plain_img2img": {
+   "warp_error": 21.47,
+   "flicker": 9.569
+  }
+ }
+}

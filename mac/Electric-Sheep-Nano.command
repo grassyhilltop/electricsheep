@@ -5,7 +5,7 @@
 #   6 transformer passes. Expect a few frames a second on an M5 Max (estimate: 2.5 to 5), not camera rate.
 # UNTESTED WITH THE REAL WEIGHTS: the engine follows NVIDIA's reference code and passes a mechanics test on a small
 # model (tests/test_transfer_parity.py), but no GPU large enough was available to run the 30 GB checkpoint.
-# First run downloads 32 GB (nvidia/Cosmos3-Nano-Sim-Transfer, license OpenMDW 1.1, not gated) after asking.
+# First run downloads 30 GB (nvidia/Cosmos3-Nano-Sim-Transfer, license OpenMDW 1.1, not gated) after asking.
 #   CONTROL=edge ./Electric-Sheep-Nano.command    Canny edges instead of estimated depth
 #   STEPS=2 ./Electric-Sheep-Nano.command         2 of the 4 distilled steps (faster; quality unknown)
 setopt null_glob
@@ -18,7 +18,7 @@ echo "Electric Sheep (Nano-Sim-Transfer, MLX): control $CONTROL, $STEPS steps, h
 weights=($NANO/transformer/*.safetensors)
 if [[ ${#weights} -eq 0 ]]; then
   echo "The weights are not in $NANO."
-  echo "Download 32 GB from huggingface.co/nvidia/Cosmos3-Nano-Sim-Transfer?"
+  echo "Download 30 GB from huggingface.co/nvidia/Cosmos3-Nano-Sim-Transfer?"
   read -k1 "?Press y to download, any other key to stop: " ans; echo
   [[ $ans == y ]] || exit 0
   .venv/bin/python mac/download.py "$NANO" "$TAE" nvidia/Cosmos3-Nano-Sim-Transfer || { echo "The download failed (see above)."; read -k1 "?Press any key to close."; exit 1; }

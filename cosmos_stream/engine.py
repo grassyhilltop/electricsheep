@@ -276,8 +276,13 @@ class CosmosStream:
     def set_prompt(self, prompt: str, negative_prompt: str = ""):
         """Run the text tower once and cache its keys/values. Call again any time to change the prompt live."""
         self.prompt = prompt
+        swapped = False
         if self.low_vram:
-            self._place("text", self.device)
+            try:
+                self._place("text", self.device)
+            except torch.OutOfMemoryError:        # both towers do not fit: the generation tower steps aside
+                self._place("text", "cpu"); self._place("gen", "cpu"); torch.cuda.empty_cache()
+                self._place("text", self.device); swapped = True
         self._text = self._run_text_tower(self._tokenize(prompt))
         need_neg = self.cfg.guidance != 1.0 or (self.cfg.key_steps > 0 and self.cfg.key_guidance != 1.0)
         self._text_neg = self._run_text_tower(self._tokenize(negative_prompt)) if need_neg else None
@@ -285,6 +290,8 @@ class CosmosStream:
             self._place("text", "cpu")
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
+            if swapped:
+                self._place("gen", self.device)
 
     # ------------------------------------------------------------------ generation tower
     def _positions(self, slots: list[int], L: int) -> torch.Tensor:

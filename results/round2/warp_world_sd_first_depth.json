@@ -1,0 +1,67 @@
+{
+ "input": "/content/clips/world_rgb.mp4",
+ "frames": 97,
+ "size": [
+  640,
+  384
+ ],
+ "valid_fraction": 0.77,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 0.265,
+   "flicker": 1.0
+  },
+  "sd_640_depth_bank_2step": {
+   "warp_error": 2.093,
+   "flicker": 4.676
+  },
+  "sd_640_depth_bank_all_layers": {
+   "warp_error": 1.335,
+   "flicker": 3.844
+  },
+  "sd_640_depth_bank_anchor_prev": {
+   "warp_error": 1.492,
+   "flicker": 4.446
+  },
+  "sd_640_depth_bank_feedback": {
+   "warp_error": 1.637,
+   "flicker": 4.656
+  },
+  "sd_640_depth_bank_prev": {
+   "warp_error": 1.798,
+   "flicker": 5.742
+  },
+  "sd_640_depth_bank_s1.0": {
+   "warp_error": 2.344,
+   "flicker": 7.004
+  },
+  "sd_640_depth_fixednoise": {
+   "warp_error": 2.19,
+   "flicker": 7.203
+  },
+  "sd_640_depth": {
+   "warp_error": 28.55,
+   "flicker": 106.56
+  },
+  "sd_640_plain_img2img": {
+   "warp_error": 16.719,
+   "flicker": 58.505
+  },
+  "sd_style_anime": {
+   "warp_error": 3.328,
+   "flicker": 9.307
+  },
+  "sd_style_clay": {
+   "warp_error": 2.152,
+   "flicker": 6.268
+  },
+  "sd_style_cyberpunk": {
+   "warp_error": 2.371,
+   "flicker": 5.768
+  },
+  "sd_style_watercolor": {
+   "warp_error": 2.514,
+   "flicker": 7.182
+  }
+ }
+}

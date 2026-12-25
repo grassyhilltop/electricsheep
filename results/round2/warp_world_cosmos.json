@@ -1,0 +1,39 @@
+{
+ "input": "/content/clips/world_rgb.mp4",
+ "frames": 97,
+ "size": [
+  640,
+  352
+ ],
+ "valid_fraction": 0.804,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 0.292,
+   "flicker": 1.0
+  },
+  "world_anime": {
+   "warp_error": 1.069,
+   "flicker": 3.275
+  },
+  "world_photo": {
+   "warp_error": 1.056,
+   "flicker": 3.244
+  },
+  "world_pixar_2step": {
+   "warp_error": 0.928,
+   "flicker": 2.726
+  },
+  "world_pixar": {
+   "warp_error": 1.067,
+   "flicker": 3.271
+  },
+  "world_pixar_sigma0.6": {
+   "warp_error": 0.789,
+   "flicker": 2.326
+  },
+  "world_pixar_sigma0.85": {
+   "warp_error": 1.505,
+   "flicker": 4.796
+  }
+ }
+}

@@ -1,0 +1,194 @@
+[
+  {
+    "name": "world_photo",
+    "group": "world",
+    "student_steps": 1,
+    "lora": "full.safetensors",
+    "compiled": false,
+    "prompt": "[structured: photo] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 695,
+    "prompt_cache_ms": 781.6,
+    "ms_per_latent": 75.1,
+    "fps": 53.29,
+    "ms": {
+      "encode": 10.73,
+      "denoise": 53.61,
+      "replay": 0.0,
+      "decode": 9.6
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 3.219,
+    "follow": 0.966,
+    "peak_gb": 6.18
+  },
+  {
+    "name": "world_pixar",
+    "group": "world",
+    "student_steps": 1,
+    "lora": "full.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 790,
+    "prompt_cache_ms": 181.4,
+    "ms_per_latent": 81.0,
+    "fps": 49.36,
+    "ms": {
+      "encode": 12.24,
+      "denoise": 57.13,
+      "replay": 0.0,
+      "decode": 10.33
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 3.225,
+    "follow": 0.966,
+    "peak_gb": 6.2
+  },
+  {
+    "name": "world_anime",
+    "group": "world",
+    "student_steps": 1,
+    "lora": "full.safetensors",
+    "compiled": false,
+    "prompt": "[structured: anime] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 722,
+    "prompt_cache_ms": 176.5,
+    "ms_per_latent": 75.8,
+    "fps": 52.78,
+    "ms": {
+      "encode": 11.04,
+      "denoise": 53.68,
+      "replay": 0.0,
+      "decode": 9.88
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 3.227,
+    "follow": 0.965,
+    "peak_gb": 6.19
+  },
+  {
+    "name": "world_pixar_sigma0.6",
+    "group": "world",
+    "student_steps": 1,
+    "lora": "full.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24,
+      "sigmas": [
+        0.6
+      ]
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 790,
+    "prompt_cache_ms": 200.6,
+    "ms_per_latent": 82.8,
+    "fps": 48.28,
+    "ms": {
+      "encode": 12.3,
+      "denoise": 59.11,
+      "replay": 0.0,
+      "decode": 10.05
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 2.228,
+    "follow": 0.978,
+    "peak_gb": 6.2
+  },
+  {
+    "name": "world_pixar_sigma0.85",
+    "group": "world",
+    "student_steps": 1,
+    "lora": "full.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24,
+      "sigmas": [
+        0.85
+      ]
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 790,
+    "prompt_cache_ms": 193.5,
+    "ms_per_latent": 77.0,
+    "fps": 51.96,
+    "ms": {
+      "encode": 10.85,
+      "denoise": 55.17,
+      "replay": 0.0,
+      "decode": 9.78
+    },
+    "passes_per_call": 1,
+    "frames": 97,
+    "flicker": 4.743,
+    "follow": 0.938,
+    "peak_gb": 6.2
+  },
+  {
+    "name": "world_pixar_2step",
+    "group": "world",
+    "student_steps": 2,
+    "lora": "full.safetensors",
+    "compiled": false,
+    "prompt": "[structured: pixar] A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+    "config": {
+      "width": 640,
+      "height": 352,
+      "fps": 24
+    },
+    "device": "cuda",
+    "dtype": "float16",
+    "tokens_per_latent": 220,
+    "text_tokens": 790,
+    "prompt_cache_ms": 198.7,
+    "ms_per_latent": 130.5,
+    "fps": 30.66,
+    "ms": {
+      "encode": 10.5,
+      "denoise": 108.52,
+      "replay": 0.0,
+      "decode": 10.28
+    },
+    "passes_per_call": 2,
+    "frames": 97,
+    "flicker": 2.719,
+    "follow": 0.964,
+    "peak_gb": 6.2
+  }
+]

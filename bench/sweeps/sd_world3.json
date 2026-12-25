@@ -1,0 +1,62 @@
+[
+ {
+  "name": "w3_pixar_1step",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "group": "world3",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8,
+  "style": "pixar",
+  "steps": 1
+ },
+ {
+  "name": "w3_pixar_2step",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "group": "world3",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8,
+  "style": "pixar",
+  "steps": 2
+ },
+ {
+  "name": "w3_pixar_4step",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "group": "world3",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8,
+  "style": "pixar",
+  "steps": 4
+ },
+ {
+  "name": "w3_photo_2step",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "group": "world3",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8,
+  "style": "photo",
+  "steps": 2
+ },
+ {
+  "name": "w3_anime_2step",
+  "width": 640,
+  "height": 384,
+  "scene": "a cozy living room, a person in a purple sweater waving beside a wooden table with a red ball and a white mug, blue sofa, green potted plant, yellow box on a wooden floor",
+  "group": "world3",
+  "bank": "anchor+prev",
+  "bank_max_tokens": 100000,
+  "strength": 0.8,
+  "style": "anime",
+  "steps": 2
+ }
+]

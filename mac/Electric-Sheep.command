@@ -6,7 +6,8 @@
 # transformer per 4 frames. Without it the plain model runs with 2 steps and a keyframe.
 # First run: makes a Python environment in this repository (.venv) and downloads the weights (about 6.8 GB, not
 # gated) to ~/devlocal/models/nvidia/Cosmos3-Edge. Later runs start in about 20 s.
-#   SIZE=832x480 ./Electric-Sheep.command      start at 480p (default 448x256; 320x192 is the fastest)
+#   SIZE=448x256 ./Electric-Sheep.command      smaller and faster (default 640x352; 832x480 is the sharpest).
+#                                              The size can also be changed in the page while it runs.
 #   STEPS=2 ./Electric-Sheep.command           two steps per frame group (default 1 with the student)
 #   CACHE=replay ./Electric-Sheep.command      steadier: one extra pass per frame group
 #   LORA=weights/edge_student_pruned16.safetensors ./Electric-Sheep.command    the pruned student: 16 of 28 layers
@@ -20,7 +21,7 @@ ROOT=${0:A:h:h}
 MODELS=${MODELS:-$HOME/devlocal/models}
 EDGE=$MODELS/nvidia/Cosmos3-Edge
 TAE=$MODELS/madebyollin/taehv
-ENGINE=${ENGINE:-mlx}; SIZE=${SIZE:-448x256}; PORT=${PORT:-8790}
+ENGINE=${ENGINE:-mlx}; SIZE=${SIZE:-640x352}; PORT=${PORT:-8790}
 LORA=${LORA-weights/edge_student.safetensors}
 if [[ -n $LORA && -f $ROOT/$LORA ]]; then STEPS=${STEPS:-1}; else STEPS=${STEPS:-2}; fi
 cd "$ROOT"

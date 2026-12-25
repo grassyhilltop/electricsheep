@@ -16,11 +16,13 @@ if ! command -v cloudflared >/dev/null; then
 fi
 pkill -f "cosmos_stream.server" 2>/dev/null; pkill -f "cloudflared tunnel" 2>/dev/null; sleep 1
 cd "$ES"
-nohup python3 -m cosmos_stream.server --model "$MODEL" --taehv "$TAE" --host 127.0.0.1 --port "$PORT" --token-file /content/esheep_token \
-  --heartbeat /content/heartbeat --max-minutes "${MAX_MINUTES:-120}" --width "${WIDTH:-832}" --height "${HEIGHT:-480}" \
+# ENGINE=torch: Cosmos3-Edge (with the student adapter in weights/ if present). ENGINE=sd: SD-Turbo + depth + memory.
+nohup python3 -m cosmos_stream.server --engine "${ENGINE:-torch}" --model "$MODEL" --taehv "$TAE" --host 127.0.0.1 --port "$PORT" \
+  --token-file /content/esheep_token --heartbeat /content/heartbeat --max-minutes "${MAX_MINUTES:-120}" \
+  --width "${WIDTH:-832}" --height "${HEIGHT:-480}" ${SERVER_ARGS:-} \
   > "$OUT/server.log" 2>&1 &
 log "server starting"
-for i in $(seq 1 120); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 1; done
+for i in $(seq 1 300); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 1; done
 curl -s "http://127.0.0.1:$PORT/health" >/dev/null || { log "server FAIL"; tail -5 "$OUT/server.log"; exit 1; }
 log "server ok"
 nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" > "$OUT/tunnel.log" 2>&1 &

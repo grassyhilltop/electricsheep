@@ -1,0 +1,32 @@
+[
+ {
+  "name": "world_v2_pixar",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world_v2",
+  "style": "pixar"
+ },
+ {
+  "name": "world_v2_anime",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world_v2",
+  "style": "anime"
+ },
+ {
+  "name": "world_v2_comic",
+  "width": 640,
+  "height": 352,
+  "scene": "A cozy living room: a person in a purple sweater waves an arm beside a wooden table with a red ball and a white mug, a blue sofa by the wall, a green potted plant, a yellow box on the wooden floor, daylight.",
+  "fps": 24,
+  "student": 1,
+  "group": "world_v2",
+  "style": "comic"
+ }
+]
