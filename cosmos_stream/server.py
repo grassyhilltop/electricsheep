@@ -22,6 +22,11 @@ Protocol (/ws):
                           model pass and before its output frames: the control image the engine used (the depth map),
                           at most 256 px wide. Only engines that keep it send it (sd, mock).
 
+Language model (/llm/v1/models, /llm/v1/chat/completions): with --llm-url or --llm-model the server also answers
+OpenAI chat-completions requests, which the studio uses to rewrite the 3D scene from spoken words. Same origin rule,
+token as "Authorization: Bearer". The hello info and /health carry "llm": {"model","kind","state","max_tokens"} or null.
+See cosmos_stream/llm.py.
+
 The token is never put in an address. One client at a time. The server paces itself: the engine takes the 4*chunk
 newest camera frames when it is ready for the next latent, so a slow machine drops camera frames instead of lagging.
 """
@@ -43,6 +48,8 @@ from pathlib import Path
 
 import numpy as np
 from aiohttp import WSMsgType, web
+
+from .llm import add_arguments as llm_arguments, llm_info, setup as llm_setup
 
 ROOT = Path(__file__).resolve().parents[1]
 EDITABLE = {"steps": int, "strength": float, "shift": float, "window": int, "sink": int, "cache": str, "guidance": float,
@@ -383,7 +390,7 @@ def info(app) -> dict:
             "student": bool(getattr(eng, "lora_meta", {})), "layers": len(getattr(eng, "layer_ids", [])) or None,
             "sizes": ["512x512", "640x384", "768x448"] if app["args"].engine == "sd" else
                      (["832x480"] if app["args"].engine.startswith("nano") else ["448x256", "640x352", "832x480"]),
-            "styles": app["styles"], "token_required": bool(app["token"])}
+            "styles": app["styles"], "token_required": bool(app["token"]), "llm": llm_info(app)}
 
 
 def origin_allowed(request) -> bool:
@@ -418,13 +425,19 @@ async def cors(request, handler):
     if origin and ok:
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        if request.method == "OPTIONS":
+            resp.headers["Access-Control-Max-Age"] = "600"
+            # A public https page asking a server on this computer or network: Chrome wants this said out loud.
+            if request.headers.get("Access-Control-Request-Private-Network"):
+                resp.headers["Access-Control-Allow-Private-Network"] = "true"
         resp.headers["Vary"] = "Origin"
     return resp
 
 
 async def health(request):
     return web.json_response({"ok": True, "name": "electric-sheep", "busy": request.app["busy"],
-                              "token_required": bool(request.app["token"])})
+                              "token_required": bool(request.app["token"]), "llm": llm_info(request.app)})
 
 
 async def ws_handler(request):
@@ -621,6 +634,7 @@ def main():
     ap.add_argument("--key-steps", type=int, default=20); ap.add_argument("--key-strength", type=float, default=0.7)
     ap.add_argument("--key-guidance", type=float, default=4.0)
     ap.add_argument("--style", default="watercolor"); ap.add_argument("--scene", default="A person in a room, seen by a webcam.")
+    llm_arguments(ap)
     args = ap.parse_args()
 
     token = ""
@@ -652,6 +666,7 @@ def main():
     if hasattr(engine, "warmup") and (args.compile or args.engine == "mlx"):
         t0 = time.time(); engine.warmup(); print(f"warmed up in {time.time() - t0:.1f}s", flush=True)
     app.router.add_get("/", index); app.router.add_get("/health", health); app.router.add_get("/ws", ws_handler)
+    llm_setup(app, args, origin_allowed, str(engine.device))     # /llm/v1: the language model that edits the 3D scene
     app.router.add_route("OPTIONS", "/{tail:.*}", health)
     app.router.add_static("/", ROOT / "docs", show_index=False)
     print(f"Electric Sheep studio: http://{args.host}:{args.port}", flush=True)

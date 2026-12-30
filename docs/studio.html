@@ -47,7 +47,7 @@
         <label class="check"><input type="checkbox" id="insScene"> 3D scene</label>
       </span>
     </div>
-    <p class="hint" id="keysHint">Keys: <kbd>F</kbd> fullscreen · <kbd>L</kbd> next view · <kbd>I</kbd> insets · <kbd>H</kbd> picture only · <kbd>S</kbd> numbers over the picture · hold <kbd>V</kbd> to speak the scene · <kbd>Esc</kbd> back.
+    <p class="hint" id="keysHint">Keys: <kbd>F</kbd> fullscreen · <kbd>L</kbd> next view · <kbd>I</kbd> insets · <kbd>H</kbd> picture only · <kbd>S</kbd> numbers over the picture · hold <kbd>V</kbd> to speak the scene · hold <kbd>B</kbd> to talk to the scene agent · <kbd>Esc</kbd> back.
       Insets show in the large view, in fullscreen and in picture only.</p>
   </section>
 
@@ -79,9 +79,42 @@
       <label id="camRow">Camera <select id="camera"></select></label>
       <input type="file" id="file" accept="video/*" hidden>
       <label id="blendRow">Blend 3D scene into the camera <output id="oBlend"></output><input id="blend" type="range" min="0" max="1" step="0.05" value="0"></label>
-      <label id="sceneRow">3D scene <select id="sceneSel"><option value="room">Room (does not follow sound)</option><option value="orbs">Orbs: bouncing spheres</option><option value="tunnel">Tunnel: rings flying past</option><option value="bars">Bars: a spectrum landscape</option><option value="ribbons">Ribbons on a bending path</option><option value="kaleido">Kaleido: an eight-fold wheel</option></select></label>
+      <label id="sceneRow">3D scene <select id="sceneSel"><option value="room">Room (does not follow sound)</option><option value="orbs">Orbs: bouncing spheres</option><option value="tunnel">Tunnel: rings flying past</option><option value="bars">Bars: a spectrum landscape</option><option value="ribbons">Ribbons on a bending path</option><option value="kaleido">Kaleido: an eight-fold wheel</option><option value="custom">Built from words (Scene agent, below)</option></select></label>
       <p class="hint" id="blendHint">0 is the camera only, 1 is the scene only. With a blend the model works out depth from the mixed picture. A 3D scene by itself sends its exact depth.</p>
       <div class="row"><button id="btnStart" class="primary" disabled>Start</button><button id="btnStop" disabled>Stop</button></div>
+    </fieldset>
+
+    <fieldset id="agentSet" hidden>
+      <legend>Scene agent</legend>
+      <p class="hint">Say or type what the 3D world should be. A language model rewrites the scene as simple shapes, and the picture model paints over them. The world stays as it is until you change it.</p>
+      <label>Bookmark <select id="agBook"></select></label>
+      <div class="row"><input id="agName" type="text" maxlength="40" placeholder="name to save under" aria-label="Name to save the scene under" autocomplete="off">
+        <button id="agSave" type="button">Save</button><button id="agDelete" type="button" disabled>Delete</button><button id="agUndo" type="button" disabled>Undo</button></div>
+      <label>What should change <textarea id="agText" rows="2" maxlength="600" placeholder="make this a beach at sunset"></textarea></label>
+      <div class="row"><button id="agSend" type="button" class="primary">Send</button>
+        <button id="agTalk" type="button" aria-pressed="false" title="Your browser turns speech into text and may use an online service for it.">Talk</button>
+        <span class="hint" id="agKey">or hold <kbd>B</kbd> and talk</span></div>
+      <p class="hint" id="agStatus" aria-live="polite"></p>
+      <label class="line"><input id="agCaption" type="checkbox" checked> The scene's caption becomes the Scene text under Look</label>
+      <details id="agModelBox">
+        <summary>Language model</summary>
+        <label>Address <input id="agUrl" type="text" placeholder="http://127.0.0.1:11434/v1 or demo" autocomplete="off" spellcheck="false"></label>
+        <label>Model <input id="agModel" type="text" placeholder="nemotron-3.5-bolt:e2b" autocomplete="off" spellcheck="false"></label>
+        <label>Key <input id="agKeyIn" type="password" placeholder="only if the address needs one" autocomplete="off"></label>
+        <label>Longest answer, in tokens <input id="agMax" type="number" min="200" max="8000" step="100" value="2000"></label>
+        <p class="hint" id="agModelHint"></p>
+        <p class="hint" id="agModelHelp"></p>
+      </details>
+      <details id="agJsonBox">
+        <summary>The scene as text (export, import)</summary>
+        <textarea id="agJson" rows="6" spellcheck="false" aria-label="The scene as JSON text"></textarea>
+        <div class="row"><button id="agExport" type="button">Export</button><button id="agImport" type="button">Import</button></div>
+      </details>
+      <details>
+        <summary>The model's last answer</summary>
+        <pre id="agRaw">Nothing yet.</pre>
+      </details>
+      <p class="hint">Keys <kbd>1</kbd> to <kbd>9</kbd> pick a bookmark. Saying "go to beach", "bookmark two", "next" or "undo" needs no model. Tested with a stand-in model only, not with a real one.</p>
     </fieldset>
 
     <fieldset>
@@ -218,7 +251,7 @@ async function reachable(base) { try { await fetch(base + '/health', { mode: 'no
 function notConnected(msg) {
   S.wantOpen = false; S.connected = false; clearTimeout(S.retryTimer);
   while (S.queue.length) S.queue.shift().bmp.close();          // nothing more to play
-  chip('not connected', false); if (msg) fail(msg);
+  chip('not connected', false); if (msg) fail(msg); agentPaint();
   ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = true);
 }
 
@@ -283,7 +316,7 @@ function retryLater() {
   return true;
 }
 function onClosed() {
-  const was = S.connected; S.connected = false; S.link = null;
+  const was = S.connected; S.connected = false; S.link = null; agentPaint();
   ['btnStart', 'btnApply', 'btnKey'].forEach(b => $(b).disabled = true);
   if (retryLater()) return;
   stopSource(); notConnected(''); if (was) say('Disconnected.');
@@ -316,7 +349,8 @@ function onText(m) {
     document.querySelectorAll('.sdMod').forEach(e => { e.hidden = !sd; }); $('aStrengthRow').hidden = nano;       // Cosmos follows the strength; Nano has none
     A.sent = {}; A.cleared = false; V.preview = null;      // a new connection: the server may hold anything, so say it all again
     ['btnStart', 'btnApply', 'btnKey', 'btnDisconnect'].forEach(b => $(b).disabled = false);
-    syncPreview();
+    syncPreview(); agentPaint();
+    if (AG.captionWaits) { AG.captionWaits = false; applyConfig(); }      // a scene's caption written while not connected
     if (resumed) {                                   // the source kept running through a reconnect: pick the stream up again
       S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs })); S.ws.send(JSON.stringify({ type: 'reset' }));
       S.inflight.length = 0; S.queue.length = 0; say('Reconnected.');
@@ -560,9 +594,9 @@ function sourceRows() {
   const src = $('source').value;
   $('camRow').hidden = src !== 'camera'; $('blendRow').hidden = $('blendHint').hidden = src === 'world';
   $('blendRow').firstChild.textContent = src === 'camera' ? 'Blend 3D scene into the camera ' : 'Blend 3D scene into the video ';
+  agentRows();
 }
 $('source').onchange = () => { sourceRows(); if ($('source').value === 'file') $('file').click(); };
-sourceRows();
 $('file').onchange = () => { if (S.connected) startSource(); };
 ['style', 'size', 'bank', 'memOn', 'noiseFixed'].forEach(id => $(id).addEventListener('change', applyConfig));
 ['strength', 'steps', 'chunk', 'control_scale'].forEach(id => $(id).addEventListener('change', applyConfig));
@@ -574,6 +608,7 @@ function ensureWorld() {
       S.worldCanvas = document.createElement('canvas'); S.worldCanvas.width = 640; S.worldCanvas.height = 384;
       const w = createWorld(S.worldCanvas, { width: 640, height: 384 }); S.sendCanvas = document.createElement('canvas');
       w.setScene($('sceneSel').value); S.worldT0 = S.worldT0 || performance.now(); S.world = w; updateView();
+      if ($('sceneSel').value === 'custom') agentShow();
       return w;
     });
     S.worldP.catch(() => { S.worldP = null; });      // a failed start can be tried again
@@ -588,10 +623,16 @@ function feedWorld() {
   w.beatCount = a.beatCount; w.hue = a.hue; w.pitchConfidence = A.on ? a.pitchConfidence : 0;
   if (k > 0 && a.spectrum) { for (let i = 0; i < A.spec.length; i++) A.spec[i] = Math.min(1, k * a.spectrum[i]); w.spectrum = A.spec; } else w.spectrum = null;
 }
-$('sceneSel').onchange = () => { if (S.world) { S.world.setScene($('sceneSel').value); if (sceneInUse()) newKeyframe(); } };
+$('sceneSel').onchange = () => {
+  if ($('sceneSel').value === 'custom') { agentShow(); return; }         // the scene built from words: its bookmark, or the last one made
+  if (AG.agent && AG.agent.busy) agentSay('');
+  agentCancel();
+  if (S.world) { S.world.setScene($('sceneSel').value); if (sceneInUse()) newKeyframe(); }
+  agentBooks();
+};
 $('blend').addEventListener('input', () => {
   if (Number($('blend').value) > 0 && $('source').value !== 'world') ensureWorld().catch(e => fail('The 3D scene did not start: ' + e.message));
-  updateView();
+  updateView(); agentRows();
 });
 
 /* ---- views: side by side, output large with insets, output only; fullscreen and picture only ---- */
@@ -816,15 +857,23 @@ const SPEECH_ERRORS = {
 };
 const NO_VOICE = 'Voice input needs Chrome, Edge or Safari. Type the scene instead.';
 const NO_SECURE = 'The microphone only works on https or on this computer (http://127.0.0.1 or localhost).';
-let rec = null, listening = false, hold = null, ptt = false, hearTimer = null, voiceTimer = null;
+let rec = null, listening = false, hold = null, ptt = false, hearTimer = null, voiceTimer = null, route = 'scene';
+/* The same recogniser serves two things. route "scene": the words become the Scene text (Speak, hold V).
+   route "agent": the words go to the scene agent (Talk, hold B), and what is said about them shows there. */
+const ROUTES = { scene: { key: 'V', code: 'KeyV', btn: 'btnMic', idle: 'Speak', again: 'Press Speak and try again.' },
+  agent: { key: 'B', code: 'KeyB', btn: 'agTalk', idle: 'Talk', again: 'Press Talk and try again.' } };
+const tell = (...a) => (route === 'agent' ? agentSay : voiceSay)(...a);
 function voiceSay(text, stay, bad) {
   const h = $('voiceHint'); h.textContent = text; h.classList.toggle('bad', !!bad); clearTimeout(voiceTimer);
   if (!stay) voiceTimer = setTimeout(() => { h.textContent = ''; }, 6000);
 }
-function micPaint() { $('btnMic').setAttribute('aria-pressed', listening ? 'true' : 'false'); $('btnMic').textContent = listening ? 'Listening… (click to cancel)' : 'Speak'; }
-function voiceReady() {
-  if (!secure()) { voiceSay(NO_SECURE, true, true); return false; }
-  if (!SR) { voiceSay(NO_VOICE, true, true); return false; }
+function micPaint() {
+  for (const r in ROUTES) { const b = $(ROUTES[r].btn), on = listening && route === r; b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? 'Listening… (click to cancel)' : ROUTES[r].idle; }
+}
+function voiceReady(to = 'scene') {
+  const sayTo = to === 'agent' ? agentSay : voiceSay;
+  if (!secure()) { sayTo(NO_SECURE, true, true); return false; }
+  if (!SR) { sayTo(to === 'agent' ? 'Voice input needs Chrome, Edge or Safari. Type the request instead.' : NO_VOICE, true, true); return false; }
   return true;
 }
 /* The words are final: use them. "style anime" picks a style the server listed; anything else replaces the scene.
@@ -848,23 +897,24 @@ function heardFinal(said) {
   applyConfig();
   voiceSay(S.connected ? `Heard: "${text}"` : "Not connected. The words are in Scene, but connecting replaces Scene with the server's.", false, !S.connected);
 }
-function startListening(held) {
-  if (!voiceReady()) return;
+function startListening(held, to = 'scene') {
+  if (!voiceReady(to)) return;
   if (listening) stopListening();
+  route = to; const R = ROUTES[to];
   let heard = '', interim = '', sent = false, failed = false, mine;
-  try { mine = rec = new SR(); } catch (e) { rec = null; voiceSay('Speech recognition did not start.', false, true); return; }
+  try { mine = rec = new SR(); } catch (e) { rec = null; tell('Speech recognition did not start.', false, true); return; }
   rec.lang = 'en-US';                   // prompts are English for the text encoder, whatever language the browser is set to
   rec.interimResults = true; rec.continuous = !!held; rec.maxAlternatives = 1;
   const words = () => (heard + interim).replace(/\s+/g, ' ').trim();
   const finish = () => {
     if (sent) return; sent = true;
-    if (words()) heardFinal(words()); else if (!failed) voiceSay(held ? 'Heard nothing. Hold V while you speak, then let go.' : 'Heard nothing. Press Speak and try again.', false, true);
+    if (words()) (to === 'agent' ? agentHeard : heardFinal)(words()); else if (!failed) tell(held ? `Heard nothing. Hold ${R.key} while you speak, then let go.` : 'Heard nothing. ' + R.again, false, true);
   };
   const session = held ? { released: false, ended: false, cancelled: false, finish } : null;
   hold = session;
   const wait = () => {
     clearTimeout(hearTimer);
-    if (!held) hearTimer = setTimeout(() => { if (rec !== mine) return; failed = true; rec = null; listening = false; micPaint(); try { mine.abort(); } catch (e) {} voiceSay('Heard nothing. Press Speak and try again.', false, true); }, HEAR_MS);
+    if (!held) hearTimer = setTimeout(() => { if (rec !== mine) return; failed = true; rec = null; listening = false; micPaint(); try { mine.abort(); } catch (e) {} tell('Heard nothing. ' + R.again, false, true); }, HEAR_MS);
   };
   mine.onresult = e => {
     if (rec !== mine) return;           // a late answer from an earlier listen
@@ -874,45 +924,258 @@ function startListening(held) {
       const said = e.results[i][0] ? e.results[i][0].transcript : '';
       if (e.results[i].isFinal) { heard += said; gotFinal = true; } else interim += said;
     }
-    voiceSay(words() + ' …', true);
+    tell(words() + ' …', true);
     if (!held && gotFinal && heard.trim() && !sent) { try { mine.stop(); } catch (err) {} finish(); }
   };
-  mine.onerror = e => { if (rec !== mine || e.error === 'aborted') return; failed = true; voiceSay(SPEECH_ERRORS[e.error] || 'Speech recognition stopped.', false, true); };
+  mine.onerror = e => { if (rec !== mine || e.error === 'aborted') return; failed = true; tell((SPEECH_ERRORS[e.error] || 'Speech recognition stopped.').replace('Press Speak and try again.', R.again), false, true); };
   mine.onend = () => {
     if (rec !== mine) return;
     clearTimeout(hearTimer); rec = null; listening = false; micPaint();
     if (!session) { finish(); return; }
     if (session.cancelled) return;
     /* The key can be let go before or after the recogniser ends. Whichever comes second uses the words. */
-    if (session.released) finish(); else { session.ended = true; if (!failed) voiceSay('Still holding V: let go to use what was heard.', true); }
+    if (session.released) finish(); else { session.ended = true; if (!failed) tell(`Still holding ${R.key}: let go to use what was heard.`, true); }
   };
-  try { mine.start(); } catch (e) { rec = null; hold = null; voiceSay('Speech recognition did not start.', false, true); return; }
-  listening = true; micPaint(); voiceSay(held ? 'Listening while you hold V…' : 'Listening…', true); wait();
+  try { mine.start(); } catch (e) { rec = null; hold = null; tell('Speech recognition did not start.', false, true); return; }
+  listening = true; micPaint(); tell(held ? `Listening while you hold ${R.key}…` : 'Listening…', true); wait();
 }
 function stopListening() {              // cancel: nothing is applied
   if (hold) hold.cancelled = true;
   const r = rec; rec = null; listening = false; hold = null; clearTimeout(hearTimer); micPaint();
   if (r) { try { r.abort(); } catch (e) {} }
-  voiceSay('');
+  tell('');
 }
-function pttDown() { if (!voiceReady()) return; ptt = true; startListening(true); }
+function pttDown(to) { if (!voiceReady(to)) return; ptt = ROUTES[to].code; startListening(true, to); }
 function pttUp() {
   ptt = false; const h = hold; hold = null;
   if (!h || h.cancelled) return;
   if (h.ended) h.finish(); else { h.released = true; try { if (rec) rec.stop(); } catch (e) {} }
 }
-$('btnMic').onclick = () => { if (listening) stopListening(); else startListening(false); };
+$('btnMic').onclick = () => { if (listening && route === 'scene') stopListening(); else startListening(false, 'scene'); };
+$('agTalk').onclick = () => { if (listening && route === 'agent') stopListening(); else startListening(false, 'agent'); };
 document.addEventListener('keydown', e => {
-  if (e.code !== 'KeyV' || e.isComposing || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;     // Ctrl+V stays paste
-  if (typingIn(e.target) || typingIn(document.activeElement)) return;      // in a text box V is a letter
+  const to = e.code === 'KeyV' ? 'scene' : e.code === 'KeyB' && !$('agentSet').hidden ? 'agent' : '';      // B only while the scene agent is on the page
+  if (!to || e.isComposing || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;     // Ctrl+V stays paste
+  if (typingIn(e.target) || typingIn(document.activeElement)) return;      // in a text box V and B are letters
   e.preventDefault();
-  if (e.repeat || ptt) return;
-  pttDown();
+  if (e.repeat || ptt) return;             // one key at a time: the second is ignored while the first is held
+  pttDown(to);
 }, true);
-document.addEventListener('keyup', e => { if (e.code !== 'KeyV' || !ptt) return; e.preventDefault(); pttUp(); }, true);
+document.addEventListener('keyup', e => { if (!ptt || e.code !== ptt) return; e.preventDefault(); pttUp(); }, true);
 window.addEventListener('blur', () => { if (ptt) pttUp(); });       // the key was let go somewhere else
-if (!secure()) { $('btnMic').disabled = true; $('micKey').hidden = true; voiceSay(NO_SECURE, true); }
-else if (!SR) { $('btnMic').hidden = true; $('micKey').hidden = true; voiceSay(NO_VOICE, true); }
+if (!secure()) { $('btnMic').disabled = $('agTalk').disabled = true; $('micKey').hidden = $('agKey').hidden = true; voiceSay(NO_SECURE, true); }
+else if (!SR) { $('btnMic').hidden = $('agTalk').hidden = true; $('micKey').hidden = $('agKey').hidden = true; voiceSay(NO_VOICE, true); }
+
+/* ---- scene agent: bookmarks of scene specs, and a language model that rewrites the scene from a request ----
+   The model's answer is data (a scene spec), never code: scene_agent.js pulls it out and world.js clamps and builds it.
+   Tested with a stand-in model and a stand-in recogniser only. */
+const AG = { ready: null, mod: null, agent: null, normalize: null, specs: {}, order: [], saved: {}, undo: [], cur: '', applied: false, turn: 0, tick: null, captionWaits: false };
+const agStore = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } } };
+function agentSay(text, stay, bad) { const h = $('agStatus'); h.textContent = text; h.classList.toggle('bad', !!bad); }
+function agentRows() {
+  const show = $('source').value === 'world' || Number($('blend').value) > 0;
+  $('agentSet').hidden = !show;
+  if (show) agentInit().catch(e => agentSay('The scene agent did not load: ' + e.message, true, true));
+}
+function agentInit() {
+  if (!AG.ready) {
+    AG.ready = Promise.all([ensureWorld(), import('./world.js'), import('./scene_agent.js'), import('./scenes.js')]).then(([w, wm, am, sm]) => {
+      AG.mod = am; AG.specs = sm.BUILTIN_SPECS; AG.order = sm.BUILTIN_ORDER; AG.normalize = wm.normalizeSpec;
+      AG.agent = am.createAgent({ normalize: wm.normalizeSpec, builtins: sm.BUILTIN_SPECS });
+      const saved = agStore.get('esheep_scenes', {}); AG.saved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+      agentBooks(); agentPaint();
+    });
+    AG.ready.catch(() => { AG.ready = null; });       // a failed load can be tried again
+  }
+  return AG.ready;
+}
+/* Built in first, then the person's own. The number keys and "bookmark two" follow this order. */
+function agentList() {
+  return [...AG.order.map(k => ({ id: 'b:' + k, name: AG.specs[k].name || k, names: [k, AG.specs[k].name || k], spec: AG.specs[k] })),
+    ...Object.keys(AG.saved).map(n => ({ id: 's:' + n, name: n, names: [n], spec: AG.saved[n] }))];
+}
+function agentBooks() {
+  if (!AG.mod) return;
+  const sel = $('agBook'), custom = $('sceneSel').value === 'custom', cur = custom ? AG.cur : ''; sel.innerHTML = '';
+  const opt = (v, t, into) => { const o = document.createElement('option'); o.value = v; o.textContent = t; into.appendChild(o); };
+  const group = t => { const g = document.createElement('optgroup'); g.label = t; return g; };
+  if (!cur) opt('', custom ? 'changed, not saved' : 'none: another 3D scene is showing', sel);
+  const g1 = group('Built in'), g2 = group('Yours');
+  agentList().forEach((b, i) => opt(b.id, (i < 9 ? (i + 1) + ' · ' : '') + b.name, b.id[0] === 'b' ? g1 : g2));
+  sel.appendChild(g1); if (g2.children.length) sel.appendChild(g2);
+  sel.value = cur;
+  $('agDelete').disabled = !cur.startsWith('s:'); $('agUndo').disabled = !AG.undo.length;
+}
+/* Design: the caption of a scene is the picture model's prompt, so the painting follows the world. */
+function agentCaption(c) {
+  if (!c || !$('agCaption').checked) return;
+  $('scene').value = c.slice(0, 600);
+  if (S.connected) applyConfig(); else { S.sceneDirty = true; AG.captionWaits = true; }      // sent when the connection is there
+}
+function agentApply(spec, id = '', undo = true) {
+  const w = S.world;
+  if (undo) { AG.undo.push({ scene: $('sceneSel').value, spec: w.spec, cur: AG.cur, applied: AG.applied }); if (AG.undo.length > 20) AG.undo.shift(); }
+  const r = w.setSpec(spec); AG.cur = id; AG.applied = true; $('sceneSel').value = 'custom';
+  agentBooks(); agentCaption(r.spec.caption);
+  if (sceneInUse()) newKeyframe();                  // a new world: the model starts its look again from it
+  return r;
+}
+async function agentShow() {                        // "Built from words" was chosen in the 3D scene list
+  try { await agentInit(); } catch (e) { return; }
+  if ($('sceneSel').value !== 'custom') return;
+  if (!AG.applied) { const b = agentList()[0]; agentApply(b.spec, b.id, false); return; }
+  S.world.setScene('custom'); agentBooks(); agentCaption(S.world.spec.caption); if (sceneInUse()) newKeyframe();
+}
+/* A bookmark, an undo or an import ends a request that is still out: its late answer must not replace what was just chosen. */
+function agentCancel() { AG.turn++; if (AG.agent) AG.agent.abort(); clearInterval(AG.tick); }
+function agentPick(i) {
+  const b = agentList()[i]; if (!b) return false;
+  agentCancel();
+  const r = agentApply(b.spec, b.id);
+  agentSay(`Bookmark ${i + 1}: ${b.name}. ${r.entries} objects, ${r.meshes} shapes.`);
+  return true;
+}
+function agentUndo() {
+  agentCancel();
+  const u = AG.undo.pop();
+  if (!u) { agentSay('Nothing to undo.'); return; }
+  S.world.setSpec(u.spec); AG.cur = u.cur; AG.applied = u.applied;
+  if (u.scene !== 'custom') { S.world.setScene(u.scene); $('sceneSel').value = u.scene; } else { $('sceneSel').value = 'custom'; agentCaption(u.spec.caption); }
+  agentBooks(); if (sceneInUse()) newKeyframe();
+  agentSay('Undone.');
+}
+function agentSave(name) {
+  if ($('sceneSel').value !== 'custom') { agentSay('Only a scene built from words can be saved. Pick a bookmark or ask for a scene first.', true, true); return; }
+  const spec = S.world.spec; name = String(name || $('agName').value || spec.name || 'my scene').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!(name in AG.saved) && Object.keys(AG.saved).length >= 40) { agentSay('40 saved scenes is the most. Delete one first.', true, true); return; }
+  AG.saved[name] = { ...spec, name };
+  const kept = agStore.set('esheep_scenes', AG.saved);
+  AG.cur = 's:' + name; $('agName').value = ''; agentBooks();
+  agentSay(kept ? `Saved as "${name}" in this browser.` : `Saved as "${name}" for now, but the browser did not store it: it will be gone when the page closes.`, true, !kept);
+}
+function agentDelete() {
+  if (!AG.cur.startsWith('s:')) return;
+  const name = AG.cur.slice(2); delete AG.saved[name]; agStore.set('esheep_scenes', AG.saved); AG.cur = ''; agentBooks();
+  agentSay(`Deleted "${name}". The scene on screen stays until you change it.`);
+}
+function specText(spec) {                           // one object per line: easy to read and to edit by hand
+  const { objects, ...top } = spec, head = JSON.stringify(top);
+  return head.slice(0, -1) + (head.length > 2 ? ',' : '') + '"objects":[\n' + (objects || []).map(o => ' ' + JSON.stringify(o)).join(',\n') + '\n]}';
+}
+async function agentExport() {
+  try { await agentInit(); } catch (e) { return; }
+  $('agJson').value = specText(S.world.spec); $('agJsonBox').open = true;
+  let copied = false; try { await navigator.clipboard.writeText($('agJson').value); copied = true; } catch (e) { /* no clipboard here: the text is in the box */ }
+  agentSay('The scene is in the box below as text' + (copied ? ', and copied.' : '. Select it and copy.'));
+}
+async function agentImport() {
+  try { await agentInit(); } catch (e) { return; }
+  let v;
+  try { v = AG.mod.extractSpec($('agJson').value); if (!AG.normalize(v).spec.objects.length) throw new Error('The scene has no usable objects.'); }
+  catch (e) { agentSay('That text could not be used: ' + e.message + ' The scene was kept.', true, true); return; }
+  agentCancel();
+  const r = agentApply(v);
+  agentSay(`Imported: ${r.entries} objects, ${r.meshes} shapes.` + r.notes.map(n => ' It was ' + n + '.').join(''));
+}
+
+/* Where requests go: an address the person typed, else the model server's own language model if it offers one. */
+function agentTarget() {
+  const typed = $('agUrl').value.trim();
+  if (typed.toLowerCase() === 'demo') return { base: 'demo' };
+  if (typed) {
+    let u; try { u = baseUrl(typed); } catch (e) { return { error: 'The language model address does not look right: ' + e.message + '.' }; }
+    const key = $('agKeyIn').value.trim();
+    if (key && u.protocol === 'http:' && !LOOPBACK(u.hostname)) return { error: 'A key is not sent over http:// to another machine. Use an https:// address, or leave the key out.' };
+    return { base: baseOf(u), model: $('agModel').value.trim(), key };
+  }
+  if (S.connected && S.info && S.info.llm && S.target) return { base: S.target.server + '/llm/v1', model: S.info.llm.model || $('agModel').value.trim(), key: S.target.token, most: S.info.llm.max_tokens };   // the token goes in a header
+  return { error: 'There is no language model yet. Under "Language model", type an address, or the word demo to try without one.' };
+}
+function agentPaint() {
+  const typed = $('agUrl').value.trim(), llm = S.connected && S.info && S.info.llm;
+  $('agModelHint').textContent = typed.toLowerCase() === 'demo' ? 'Demo: no model. It answers from a few words: ' + (AG.mod ? AG.mod.DEMO_WORDS : 'city, beach, forest…') + '.'
+    : typed ? 'Requests go straight from this page to that address.'
+    : llm ? `Using the model server's language model: ${llm.model || 'unnamed'}${llm.kind === 'local' ? ', which the server runs itself' : ''}${llm.state === 'loading' ? '. It is still loading' : llm.state === 'error' ? '. It did not load: see the server\'s output' : ''}. Type an address to use another.`
+    : 'No language model yet. Type an address, or the word demo to try without one. A model server started with --llm-url or --llm-model offers its own here.';
+  $('agModel').placeholder = !typed && llm && llm.model ? llm.model : 'nemotron-3.5-bolt:e2b';
+}
+async function agentRequest(said, heard) {
+  const text = String(said).replace(/\s+/g, ' ').trim().slice(0, 600);
+  if (!text) return;
+  const head = (heard ? 'Heard' : 'Asked') + `: "${text}"`;
+  try { await agentInit(); } catch (e) { return; }
+  const list = agentList(), cmd = AG.mod.localCommand(text, list);
+  if (cmd) {                                        // no model needed
+    agentCancel();
+    if (cmd.type === 'undo') agentUndo();
+    else if (cmd.type === 'goto') agentPick(cmd.index);
+    else if (cmd.type === 'step') { const i = list.findIndex(b => b.id === AG.cur); agentPick(((i < 0 ? (cmd.by > 0 ? -1 : 0) : i) + cmd.by + list.length) % list.length); }
+    else if (cmd.type === 'save') agentSave(cmd.name);
+    else agentSay(`${head} · there is no bookmark ${cmd.what}.`, true, true);
+    return;
+  }
+  const to = agentTarget();
+  if (to.error) { agentSay(`${head} · ${to.error}`, true, true); $('agModelBox').open = true; return; }
+  const my = ++AG.turn, t0 = performance.now(), max = Math.min(Math.round(clampTo(Number($('agMax').value) || 2000, 200, 8000)), to.most > 0 ? to.most : 8000);
+  clearInterval(AG.tick);
+  const ticking = () => agentSay(`${head} · thinking… ${Math.round((performance.now() - t0) / 1000)} s`, true);
+  ticking(); AG.tick = setInterval(ticking, 500);
+  try {
+    const r = await AG.agent.ask({ text, spec: S.world.spec, base: to.base, model: to.model, key: to.key, maxTokens: max, serverCap: to.most > 0 && max === to.most });
+    if (my !== AG.turn) return;                     // a newer request took over
+    clearInterval(AG.tick); $('agRaw').textContent = r.raw || 'Nothing.';
+    const b = agentApply(r.spec), st = r.stats;
+    agentSay(`${head} · done in ${st.seconds.toFixed(1)} s` + (st.output_tokens ? ` · ${st.output_tokens} tokens, ${st.tokens_per_s.toFixed(0)} a second` : '') + (st.tries > 1 ? ' · on the second try' : '') +
+      ` · ${b.entries} objects, ${b.meshes} shapes` + [...new Set([...r.notes, ...b.notes])].map(n => ' · ' + n).join(''), true);
+  } catch (e) {
+    if (my !== AG.turn) return;
+    clearInterval(AG.tick);
+    if (e.name === 'AbortError') { agentSay(''); return; }
+    if (e.raw) $('agRaw').textContent = e.raw;
+    agentSay(`${head} · ${e.message}${e.net && to.base.includes('11434') ? ` For Ollama, start it with OLLAMA_ORIGINS=${location.origin === 'null' ? '*' : location.origin}.` : ''} The scene was kept.`, true, true);
+  }
+}
+function agentHeard(said) { agentRequest(said.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, ''), true); }       // Chrome adds a full stop
+function agentSend() { const t = $('agText').value; if (!t.trim()) { agentSay('Type what should change first.', true, true); return; } agentRequest(t, false); }
+
+$('agSend').onclick = agentSend;
+$('agText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); agentSend(); } });
+$('agBook').onchange = () => { const i = agentList().findIndex(b => b.id === $('agBook').value); if (i >= 0) agentPick(i); $('agBook').blur(); };      // blur: the keys work again at once
+$('agSave').onclick = () => agentInit().then(() => agentSave(''), () => {});
+$('agDelete').onclick = agentDelete; $('agUndo').onclick = agentUndo;
+$('agExport').onclick = agentExport; $('agImport').onclick = agentImport;
+/* The address, the model name and the answer length are kept in this browser. The key is kept for this tab only. */
+(function agentFields() {
+  const f = agStore.get('esheep_agent', {});
+  $('agUrl').value = typeof f.url === 'string' ? f.url : ''; $('agModel').value = typeof f.model === 'string' ? f.model : '';
+  if (Number(f.max) >= 200) $('agMax').value = f.max; if (f.caption === false) $('agCaption').checked = false;
+  try { $('agKeyIn').value = sessionStorage.getItem('esheep_agent_key') || ''; } catch (e) {}
+  const keep = () => { agStore.set('esheep_agent', { url: $('agUrl').value.trim(), model: $('agModel').value.trim(), max: Number($('agMax').value), caption: $('agCaption').checked }); agentPaint(); };
+  ['agUrl', 'agModel', 'agMax', 'agCaption'].forEach(id => $(id).addEventListener('change', keep)); $('agUrl').addEventListener('input', agentPaint);
+  $('agKeyIn').addEventListener('change', () => { try { const k = $('agKeyIn').value.trim(); if (k) sessionStorage.setItem('esheep_agent_key', k); else sessionStorage.removeItem('esheep_agent_key'); } catch (e) {} });
+  $('agModelHelp').textContent = `Any address that speaks OpenAI's chat completions works: Ollama, llama.cpp, LM Studio, NVIDIA NIM. For Ollama on this computer it is http://127.0.0.1:11434/v1, ` +
+    `and Ollama has to allow this page: start it with OLLAMA_ORIGINS=${location.origin === 'null' ? '*' : location.origin}. A big scene needs a context of 8192 tokens; Ollama often runs with 4096 (set OLLAMA_CONTEXT_LENGTH=8192 when you start it). A key is only sent to the address above, in a header.`;
+  agentPaint();
+})();
+/* 1 to 9 pick a bookmark, while the scene agent is on the page and nobody is typing. */
+document.addEventListener('keydown', e => {
+  if ($('agentSet').hidden || !/^[1-9]$/.test(e.key || '') || e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (typingIn(e.target) || typingIn(document.activeElement)) return;
+  e.preventDefault();
+  agentInit().then(() => { if (!agentPick(Number(e.key) - 1)) agentSay(`There is no bookmark ${e.key}.`, true, true); }, () => {});
+});
+/* With a 3D scene as the input but nothing streaming, the scene is still drawn in the input pane: bookmarks and the
+   agent can be tried with no server at all. While a stream runs, capture() draws it. */
+setInterval(() => {
+  if ($('source').value !== 'world' || !S.world || document.hidden) return;
+  if (S.running && (!S.useWorld || S.connected)) return;
+  const c = $('cin'), wc = S.worldCanvas, k = Math.max(c.width / wc.width, c.height / wc.height);
+  feedWorld(); S.world.depth = false; S.world.render((performance.now() - S.worldT0) / 1000);
+  c.getContext('2d').drawImage(wc, (c.width - wc.width * k) / 2, (c.height - wc.height * k) / 2, wc.width * k, wc.height * k);
+  $('inName').textContent = '3D scene'; $('inStat').textContent = 'preview, nothing is sent';
+}, 66);
+sourceRows();
 
 listCameras();
 

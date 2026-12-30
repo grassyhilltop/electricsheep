@@ -3,6 +3,18 @@
 Updated 25 Dec 2026, about 2:40 am US Eastern, after round three. Read this first; `docs/index.html` is the public
 write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
 
+## Round five in short (30 Dec)
+
+* **Colab link.** Cloudflare quick tunnels register in 4 s but their DNS name can take up to 20 minutes (cloudflared
+  issue 1835; reproduced: no record after 150 s). `cloud/serve_up.sh` now tries, in order: a named tunnel on the owner's
+  domain (Colab secrets TUNNEL_TOKEN, TUNNEL_HOSTNAME), a Gradio share tunnel (ready in 4 s, and 30 fps / 0.1 s round
+  trip where the Cloudflare path gave 5 fps / 1.3 s), one quick tunnel. Gradio's tunnel cuts HTTP requests at about 60 s.
+* **Scene agent.** `docs/scene_agent.js`, `world.setSpec`, seven bookmarks, `cosmos_stream/llm.py` (proxy to Ollama or an
+  in-process model). Live on an L4 with Nemotron 3.5 Bolt E2B: 4 to 6 s per request once the prompt asked for brief
+  scenes. Scene quality from the 2 B model is crude. Not tested: speech, the Mac, the in-process model, edits as patches.
+* **Nano through the live server** with the 3D scene: works on an L4 at 3.2 fps (results/round4/live_30dec.json).
+* The notebook's ENGINE = "sd" now fetches SD-Turbo, not Cosmos. `docs/MAC_TESTING.md` is the Mac guide.
+
 ## Round four in short (25 Dec, about 4 am ET)
 
 Asked: explain the SD-Turbo memory against StreamV2V and StreamDiffusionV2, a memory toggle, an audio-reactive mode,

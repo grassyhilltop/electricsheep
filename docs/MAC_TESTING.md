@@ -68,7 +68,26 @@ In the studio, under **2. Source**, choose **Input: 3D scene** and pick a scene,
 * The scenes alone, without a model: open `docs/world.html?scene=orbs` from the local server, for example
   `http://127.0.0.1:8790/world.html?scene=orbs`.
 
-## 6. Nano (optional, 30 GB)
+## 6. The scene agent (talk to change the 3D world)
+
+With Input: 3D scene, a **Scene agent** section appears. Pick a bookmark (keys 1 to 9) or ask for a change.
+
+* No model needed to try it: open "Language model", type `demo` as the address, then type "make this a beach at night".
+* With your local Nemotron through Ollama, start the server with the model behind it:
+
+```bash
+ollama pull nemotron-3.5-bolt:e2b
+```
+
+```bash
+cd ~/devlocal/electricsheep && .venv/bin/python -m cosmos_stream.server --engine sd --llm-url http://127.0.0.1:11434 --llm-model nemotron-3.5-bolt:e2b
+```
+
+  Then leave the address box empty: the page uses the server's model. Type a request, press **Talk**, or hold `B`.
+  On a Colab L4 this model took 4 to 6 seconds per change. The scenes it builds are crude (a few boxes, cones and
+  cylinders); the diffusion model paints over them.
+
+## 7. Nano (optional, 30 GB)
 
 `mac/Electric-Sheep-Nano.command` asks before downloading 30 GB. The PyTorch version of this engine works on an A100
 (10 fps at 4 steps). The MLX version on the Mac has never run with the real weights; expect 2.5 to 5 fps if it

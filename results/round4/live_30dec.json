@@ -1,0 +1,67 @@
+{
+ "tunnels_on_a_colab_t4": {
+  "gradio_share": {
+   "address_s": 3.3,
+   "answers_s": 3.9
+  },
+  "cloudflare_quick_quic": {
+   "address_s": 4.0,
+   "registered_s": 4.0,
+   "dns_record_after_150_s": false,
+   "trials": 2
+  },
+  "cloudflare_quick_http2": {
+   "address_s": 4.0,
+   "registered_s": 4.0,
+   "dns_record_after_120_s": false
+  }
+ },
+ "same_browser_test_through_each": {
+  "cloudflare_quick (25 Dec)": {
+   "fps_on_screen": 5.2,
+   "link_ms": 1264,
+   "camera_to_screen_s": 1.9
+  },
+  "gradio_share (30 Dec), Cosmos student 640x352 on a T4": {
+   "fps_on_screen": 30.4,
+   "link_ms": 97,
+   "camera_to_screen_s": 0.28
+  },
+  "gradio_share, public page, 3D scene": {
+   "fps_on_screen": 25.1,
+   "camera_to_screen_s": 0.54
+  }
+ },
+ "sd_turbo_through_the_notebook_path_t4": {
+  "model_fps": 6.0,
+  "fps_on_screen": 5.8,
+  "camera_to_screen_s": 0.7
+ },
+ "nano_live_server_l4_832x480": {
+  "model_fps": 3.2,
+  "ms_per_4_frames": 1250,
+  "gpu_gb": 13.8,
+  "camera_to_screen_s": 2.3,
+  "note": "24 GB card: the towers are swapped for each prompt; picture from the 3D scene's depth is right"
+ },
+ "scene_agent_real_model_l4": {
+  "model": "nemotron-3.5-bolt:e2b through Ollama, behind the server's /llm proxy",
+  "seconds_per_request": [
+   4.0,
+   5.0,
+   5.8
+  ],
+  "tokens": [
+   190,
+   225,
+   242
+  ],
+  "tokens_per_s": [
+   54,
+   49,
+   46
+  ],
+  "before_asking_for_brief_scenes": "1,543 tokens, 35 s, and two requests cut at 60 s by the tunnel",
+  "sd_turbo_640x384_model_fps": 12.2
+ }
+}

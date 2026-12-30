@@ -128,3 +128,11 @@ kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line);
 .controls audio { width: 100%; margin-top: 8px; }
 #btnMic[aria-pressed="true"], #btnAudio[aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }
 .hint.bad { color: var(--warn); }
+
+/* studio: scene agent */
+.controls input[type=number] { width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; font: inherit; font-size: .92rem; }
+.controls .row input[type=text] { flex: 1 1 110px; width: auto; min-width: 0; margin-top: 0; }
+#agTalk[aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }
+#agStatus { min-height: 1.3em; overflow-wrap: anywhere; }
+#agRaw { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; margin: 8px 0 0; padding: 8px 10px; }
+#agJson { font-family: var(--mono); font-size: .75rem; white-space: pre; }

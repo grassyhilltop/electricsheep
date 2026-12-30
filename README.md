@@ -24,6 +24,14 @@ browser, a model server on your Mac or a Colab GPU, and music or your voice as c
 The people in these clips were generated with Cosmos; nobody real appears. Everything was measured on Colab GPUs.
 **Nothing has been run on a Mac yet**, and the sound and voice features have only been tested with generated sound and a stubbed recogniser.
 
+**Talk to change the world.** A small language model (Nemotron 3.5 Bolt E2B through Ollama) rewrites a JSON description
+of the 3D scene, the page rebuilds it, and the diffusion model paints it. 4 to 6 seconds per request on a Colab L4.
+
+![Three requests to the scene agent and SD-Turbo's picture of each scene](docs/media/scene_agent_live.jpg)
+
+"Make this a beach at sunset with palm trees", "add a lighthouse and make it night", "turn it into a city with tall
+towers and a river". The scenes a 2 B model builds are crude; no model-written code is ever run.
+
 ## What you can do in the studio
 
 * **Sources:** camera, six 3D scenes (a room and five abstract ones), a demo clip, a video file; the camera and a scene can be blended.
@@ -34,6 +42,8 @@ The people in these clips were generated with Cosmos; nobody real appears. Every
 * **Voice:** press Speak or hold `V` and say the scene ("raining bananas in a purple haze"); "style anime" switches the style.
 * **Prompt emphasis** (SD-Turbo): `red++`, `+++red`, `(purple haze)++`, `fog-`. Each plus is ×1.2, capped at 1.7: on one-step SD-Turbo
   nothing shows below about 1.5 and the picture breaks above about 2.
+* **Scene agent:** bookmarked scenes (city, beach, forest, canyon, space station, reef, room), keys 1 to 9, and a text box,
+  Talk button or hold `B` to ask a language model for changes. Address `demo` tries it without a model.
 * **Views:** side by side, output large with insets (what is sent, the depth map, the 3D scene), picture only, fullscreen. Keys `L` `I` `H` `F`.
 
 ### How the SD-Turbo "memory" works
