@@ -1,0 +1,15 @@
+{
+  "name": "Electric Sheep Studio",
+  "short_name": "Sheep",
+  "description": "Front end for an Electric Sheep model server: camera or 3D scene in, repainted video out.",
+  "id": "electric-sheep-studio",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1013",
+  "theme_color": "#0e1013",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+ "engine": "llamacpp",
+ "url": "http://127.0.0.1:8091/v1",
+ "api": "llamacpp",
+ "model": "nemotron-3.5-bolt:e2b",
+ "gpu": "Tesla T4",
+ "draft": "none",
+ "draft_note": "no drafter file for nemotron-3.5-bolt:e2b (NVIDIA ships one with E4B, not with E2B)",
+ "flags": "-m /root/.ollama/models/blobs/sha256-ca72b685d193c997f7a118aa00d95bf82b6ca69de7b91e540b4b602ac570c014 --alias nemotron-3.5-bolt:e2b --host 127.0.0.1 --port 8091 -c 8192 -np 1 -ngl 999 -fa on --jinja -b 2048 -ub 2048 --cache-ram 2048 --chat-template-kwargs {\"enable_thinking\":false} --no-webui",
+ "output_tokens": 200,
+ "output_ms": 2312.4,
+ "tokens_per_s": 86.5,
+ "prompt_tokens": 25,
+ "prompt_ms": 36.3
+}

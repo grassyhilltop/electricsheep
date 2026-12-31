@@ -13,6 +13,10 @@ So this checks the plumbing and the arithmetic, on the CPU in float32:
   * torch.compile works on the fixed-shape callables and does not recompile from frame to frame (inductor on the
     CPU needs a C++ compiler; --no-inductor uses the aot_eager backend only)
 
+  * the second set (docs/SD_SPEED.md): the redefined presets, control_half's sampling, control softness, bank_pick,
+    attn_down, deep_every, gen_scale with each upscaler, key frames with flow and warping, roi compositing on moving
+    squares, the bench's sharpness numbers, --sd-opt, and every entry of bench/sweeps/sd_speed2.json as a short stream
+
 Not covered, and not claimed: speed (nothing here is timed), picture quality of any option on real weights, fp16,
 CUDA, CUDA graphs ("reduce-overhead"), TensorRT, and MPS. For MPS there is only a source scan for operations known
 not to run there.
@@ -33,6 +37,7 @@ from cosmos_stream.sd_engine import PRESETS, SPEED_FIELDS, SDConfig, SDTurboStre
 ap = argparse.ArgumentParser()
 ap.add_argument("--no-inductor", action="store_true")
 args = ap.parse_args()
+torch.set_num_threads(1)        # the models are tiny: one thread is fastest, and a busy machine cannot stall the thread pool
 FAILS = []
 
 
@@ -598,6 +603,462 @@ check("_clone copies every tensor in a nested result", (lambda o, c: c[0] is not
     *(lambda o: (o, sd_engine._clone(o)))((torch.ones(2), {"a": (torch.zeros(1),)}))))
 dynamo.reset()
 
+# ---------------------------------------------------------------- 8. second set (docs/SD_SPEED.md)
+from cosmos_stream.depth import blur_map                                          # noqa: E402
+from cosmos_stream.sd_engine import SOFT_FIELDS, SRVGGCompact, _local_affine, _luma, _place, _warp, load_upscaler  # noqa: E402
+
+BIG = clip(n=6, size=128, seed=3)
+BIG_STATIC = clip(n=4, size=128, seed=3, static=True)
+grad = lambda x: ((x[..., 1:, :] - x[..., :-1, :]).abs().mean() + (x[..., :, 1:] - x[..., :, :-1]).abs().mean()).item()
+grad2 = lambda x: ((x[..., 1:, :] - x[..., :-1, :]).pow(2).mean() + (x[..., :, 1:] - x[..., :, :-1]).pow(2).mean()).sqrt().item()   # falls when an edge widens
+
+# --- presets after round 6
+a = run(new_engine(preset="fast"), MOVING)[0]
+check("preset fast: the plain engine's picture on a moving clip (1e-5): no option in it changes the arithmetic", maxdiff(a, REF) < 1e-5, f"{maxdiff(a, REF):.3g}")
+check("preset fast has no control_half, bank_pool or depth_size; the round 6 presets are kept under their own names",
+      not SDConfig(preset="fast").control_half and SDConfig(preset="fast").bank_pool == 1 and SDConfig(preset="fast").depth_size == 0
+      and not SDConfig(preset="faster").control_half and SDConfig(preset="fast-r6").control_half and SDConfig(preset="faster-r6").control_every == 2)
+check("the new fields are off by default and the softness fields are neutral",
+      all(getattr(SDConfig(), k) in ("", False, 1, 0, 0.0) for k in SPEED_FIELDS + SOFT_FIELDS))
+
+# --- control_half: how the half-size latent is made
+x0, eps, al = torch.randn(1, 4, 8, 8), torch.randn(1, 4, 8, 8), torch.tensor(0.3)
+h = SDTurboStream._half_latent(x0, eps, al)
+check("control_half: clean part averaged 2x2, noise taken at every other sample", torch.allclose(h, al.sqrt() * F.avg_pool2d(x0, 2) + (1 - al).sqrt() * eps[..., ::2, ::2]))
+big_eps = torch.randn(1, 4, 64, 64)
+h = SDTurboStream._half_latent(torch.zeros(1, 4, 64, 64), big_eps, al)
+check("control_half: the noise level is the full-size one (averaging the noisy latent would halve it)",
+      abs(h.std().item() / (1 - al).sqrt().item() - 1) < 0.1 and F.avg_pool2d((1 - al).sqrt() * big_eps, 2).std().item() < 0.6 * h.std().item())
+ramp = torch.arange(8.0).view(1, 1, 1, 8).expand(1, 4, 8, 8)
+h = SDTurboStream._half_latent(ramp, torch.zeros(1, 4, 8, 8), torch.tensor(1.0))
+check("control_half: the clean part is centred like the halved depth map (0.5, 2.5, ... not 0, 2, ...)", torch.allclose(h[0, 0, 0], torch.tensor([0.5, 2.5, 4.5, 6.5])))
+check("control_half: an odd latent falls back to every other sample", SDTurboStream._half_latent(torch.randn(1, 4, 7, 9), torch.randn(1, 4, 7, 9), al).shape == (1, 4, 4, 5))
+
+# --- control softness
+eng = new_engine()
+n_res = len(eng.cn.controlnet_down_blocks)
+check("softness off: no weights (the plain path)", eng._control_weights(0.0) is None and not eng._prepare(eng.cfg))
+eng.cfg.control_fine = 0.1
+check("control_fine 0.1 = diffusers' guess_mode weights (logspace(-1, 0))",
+      torch.allclose(torch.tensor(eng._control_weights(0.0)), torch.logspace(-1, 0, n_res + 1), atol=1e-6))
+eng.cfg.control_fine = 1.0
+w = eng._control_weights(1.0)
+check("control_soft 1: mid block only; 0.5: fine residuals at a quarter", w[:-1] == [0.0] * n_res and w[-1] == 1.0 and abs(eng._control_weights(0.5)[0] - 0.25) < 1e-9)
+eng.cfg.control_blocks = "down"; wd = eng._control_weights(0.0)
+eng.cfg.control_blocks = "mid"; wm = eng._control_weights(0.0)
+eng.cfg.control_blocks = "coarse"; wc = eng._control_weights(0.0)
+check("control_blocks: down drops the mid block, mid drops the rest, coarse drops the residuals above 1/4 resolution",
+      wd == [1.0] * n_res + [0.0] and wm == [0.0] * n_res + [1.0] and wc[-1] == 1.0 and wc[0] == 0.0)
+eng.cfg.control_blocks = "sideways"
+try:
+    eng._control_weights(0.0); ok = False
+except ValueError:
+    ok = True
+check("control_blocks: an unknown name is an error", ok)
+r = ([torch.ones(1, 2, 2, 2), 2 * torch.ones(1, 2, 2, 2)], 3 * torch.ones(1, 2, 1, 1))
+dn, md = SDTurboStream._scaled(r, torch.tensor([0.5, 0.25, 2.0]))
+check("per-residual scale: each residual times its own weight, the mid block's last", dn[0].mean() == 0.5 and dn[1].mean() == 0.5 and md.mean() == 6.0)
+a = run(new_engine(control_fine=0.0, control_blocks="down"), MOVING)[0]
+nc = run(old_engine(control="none"), MOVING)[0]
+check("softness: all weights 0 is the picture without control (1e-5), through the weighted path", maxdiff(a, nc) < 1e-5, f"{maxdiff(a, nc):.3g}")
+a = run(new_engine(control_soft=0.5), MOVING)[0]
+b = run(new_engine(control_soft=1.0), MOVING)[0]
+check("control_soft: 0.5 and 1 both change the picture, and 1 is further from the plain one and nearer to no control",
+      0 < (a - REF).abs().mean() < (b - REF).abs().mean() and (b - nc).abs().mean() < (REF - nc).abs().mean(),
+      f"{(a - REF).abs().mean():.3g} {(b - REF).abs().mean():.3g} {(b - nc).abs().mean():.3g} {(REF - nc).abs().mean():.3g}")
+eng = new_engine(control_blur=24.0)       # 24 px at 512 = 3 px on this 64 px frame
+seen = []
+hk = eng.cn.register_forward_pre_hook(lambda m, a_, kw: seen.append(kw["controlnet_cond"]), with_kwargs=True)
+a = run(eng, MOVING[:2])[0]; hk.remove()
+plain = new_engine(); run(plain, MOVING[:2])
+check("control_blur: the ControlNet gets the blurred map (smoother, same mean), the page can show it, and the picture changes",
+      torch.equal(seen[-1], eng.last_control) and torch.allclose(eng.last_control, blur_map(plain.last_control, 3.0), atol=1e-6)
+      and grad2(eng.last_control.float()) < 0.6 * grad2(plain.last_control.float())
+      and abs(eng.last_control.float().mean().item() - plain.last_control.float().mean().item()) < 0.02 and not torch.equal(a, REF[:2]))
+d = torch.zeros(1, 1, 32, 32); d[..., 16:] = 1
+bl = blur_map(d, 3.0)
+check("blur_map: sigma 0 is the same tensor; a step edge becomes a ramp; a flat map stays flat (edges repeated)",
+      blur_map(d, 0.0) is d and 0.4 < bl[0, 0, 5, 15].item() < 0.5 and 0.02 < bl[0, 0, 5, 12].item() < 0.2
+      and torch.allclose(blur_map(torch.full((1, 3, 9, 9), 0.7), 5.0), torch.full((1, 3, 9, 9), 0.7), atol=1e-6))
+eng = new_engine()
+o1, _ = eng.step(MOVING[:1]); eng.apply_mod({"control_soft": 0.8}); o2, _ = eng.step(MOVING[:1])
+eng.apply_mod({}); eng.reset(); o3, _ = eng.step(MOVING[:1])
+check("control_soft is live (apply_mod), clamped to 0..1, and gone again when the modulation is cleared",
+      maxdiff(o1, o2) > 1e-4 and torch.equal(o3, REF[:1]) and (eng.apply_mod({"control_soft": 7}) or eng._mod["control_soft"] == 1.0))
+eng = new_engine(start_blur=24.0)
+enc_in = []
+hk = eng.vae.enc.register_forward_pre_hook(lambda m, a_: enc_in.append(a_[0]))
+a = run(eng, MOVING[:1])[0]; hk.remove()
+want = blur_map(MOVING[:1], 3.0) * 2 - 1
+check("start_blur: the picture is started from a blurred camera frame; the depth estimate still sees the sharp one",
+      torch.allclose(enc_in[0], want, atol=1e-6) and torch.equal(eng.last_control, new_engine(control_scale=1.0)._cond_for(MOVING[0], None, (64, 64), sd_engine.SDTimings()))
+      and not torch.equal(a, REF[:1]))
+eng = new_engine(control_grow=16.0)          # 16 px at 512 = 2 px here
+run(eng, MOVING[:1], DEPTH[:1])
+plain = new_engine(); run(plain, MOVING[:1], DEPTH[:1])
+check("control_grow: near (bright) regions of the map grow, nothing gets darker", bool((eng.last_control >= plain.last_control - 1e-6).all())
+      and eng.last_control.mean() > plain.last_control.mean() + 1e-3 and torch.allclose(eng.last_control, F.max_pool2d(plain.last_control, 5, 1, 2)))
+eng = new_engine(control_soft=0.5)
+enc_in = []
+hk = eng.vae.enc.register_forward_pre_hook(lambda m, a_: enc_in.append(a_[0]))
+run(eng, MOVING[:1]); hk.remove()
+check("control_soft also blurs the start image (8 px at 0.5, 1 px on this frame)", torch.allclose(enc_in[0], blur_map(MOVING[:1], 1.0) * 2 - 1, atol=1e-6))
+a = run(new_engine(control_soft=0.6, control_every=2, bank_kv=True, steps=2), MOVING, DEPTH)[0]
+check("control_soft with reused residuals, banked keys, two steps, supplied depth: runs", bool(torch.isfinite(a).all()))
+
+# --- bank_pick and attn_down
+eng = new_engine(bank_pool=2, bank_pick=True, bank_kv=True)
+a = run(eng, MOVING)[0]
+b = run(new_engine(bank_pool=2, bank_kv=True), MOVING)[0]
+t = torch.arange(1 * 16 * 3, dtype=torch.float32).view(1, 16, 3)
+eng.bank.aspect = 1.0
+check("bank_pick: a banked token is a real token of its 2x2 cell, not the average; same token count as pooling",
+      torch.equal(eng.bank.pooled(t)[0], t[0].view(4, 4, 3)[::2, ::2].reshape(4, 3)) and 0 < maxdiff(a, b) < 0.5 and bool(torch.isfinite(a).all()))
+per = ctx_per_frame(new_engine(attn_down=2, attn_down_tokens=64, bank_max_tokens=16, control="none"), MOVING[:3])
+base_per = ctx_per_frame(new_engine(bank_max_tokens=16, control="none"), MOVING[:3])
+check("attn_down=2: the largest self-attention layers (64 tokens) keep all queries and a quarter of the keys; banked layers are untouched",
+      sorted(set((q, k) for q, k, _ in per[2])) == [(16, 48), (64, 16)] and sorted(set((q, k) for q, k, _ in base_per[2])) == [(16, 48), (64, 64)], str(per[2]))
+a = run(new_engine(attn_down=2, attn_down_tokens=64, bank_max_tokens=16), MOVING)[0]
+b = run(old_engine(bank_max_tokens=16), MOVING)[0]
+a2 = run(new_engine(attn_down=2, attn_down_tokens=64, bank_max_tokens=16, bank_kv=True), MOVING)[0]
+check("attn_down=2: finite, close to and not equal to the full attention; same with banked keys", 0 < maxdiff(a, b) < 0.5 and maxdiff(a, a2) < 1e-5, f"{maxdiff(a, b):.3g} {maxdiff(a, a2):.3g}")
+a = run(new_engine(attn_down=2), MOVING)[0]
+check("attn_down with its default threshold (2048 tokens) leaves a 64-token model alone (1e-5)", maxdiff(a, REF) < 1e-5)
+
+# --- deep_every
+eng = new_engine()
+x, tt = torch.randn(1, 4, 8, 8), torch.tensor([500])
+res = eng._cn_fn(x, tt, eng._emb, torch.rand(1, 3, 64, 64))
+sc = torch.tensor(0.8)
+for label, r_ in (("with ControlNet residuals", res), ("without", None)):
+    ref_out, _ = eng._unet_fn(x, tt, eng._emb, sc, None, r_, {}, {})
+    out, _, deep = eng._unet2_fn(x, tt, eng._emb, sc, None, r_, {}, {}, None)
+    out2, _, _ = eng._unet2_fn(x, tt, eng._emb, sc, None, r_, {}, {}, deep)
+    check(f"deep_every: the UNet written out block by block equals unet(...) {label}, and a shallow pass on its own inner features equals the full pass (1e-6)",
+          maxdiff(out, ref_out) < 1e-6 and maxdiff(out2, ref_out) < 1e-6, f"{maxdiff(out, ref_out):.3g} {maxdiff(out2, ref_out):.3g}")
+x6 = torch.randn(1, 4, 6, 10)                    # a latent that is not a multiple of the UNet's stride
+ref_out, _ = eng._unet_fn(x6, tt, eng._emb, sc, None, None, {}, {})
+out, _, _ = eng._unet2_fn(x6, tt, eng._emb, sc, None, None, {}, {}, None)
+check("deep_every: the written-out UNet also matches on an odd-sized latent", maxdiff(out, ref_out) < 1e-6)
+eng = new_engine(deep_every=2)
+a, tms = run(eng, MOVING)
+check("deep_every=2: inner blocks run on frames 0, 2, 4; the others reuse them", [t.shallow for t in tms] == [0, 1, 0, 1, 0, 1] and tms[1].as_ms()["shallow"] == 1)
+check("deep_every=2: full frames... frame 0 is the plain picture (1e-5), later frames are close, not equal", maxdiff(a[0], REF[0]) < 1e-5 and 0 < maxdiff(a, REF) < 0.5, f"{maxdiff(a, REF):.3g}")
+calls = []
+hk = eng.unet.mid_block.register_forward_hook(lambda *_: calls.append(1))
+run(eng, MOVING[:4]); hk.remove()
+check("deep_every=2: the mid block really runs on every other frame only", len(calls) == 2, str(len(calls)))
+eng = new_engine(deep_every=3, bank="none")
+a, tms = run(eng, STATIC)
+check("deep_every=3 on a still scene: reused inner features are the right ones, so every frame equals the first (1e-5)",
+      [t.shallow for t in tms] == [0, 1, 1, 0, 1, 1] and maxdiff(a, a[:1].expand_as(a)) < 1e-5, f"{maxdiff(a, a[:1].expand_as(a)):.3g}")
+eng = new_engine(deep_every=2, bank_kv=True)
+run(eng, MOVING[:2]); before = dict(eng.bank.prev); run(eng, MOVING[2:3]); n_full = len(eng.bank.prev)
+run(eng, MOVING[3:4])
+check("deep_every: a shallow frame keeps the inner layers' banked entries", len(before) == n_full == len(eng.bank.prev) > 0)
+a, tms = run(new_engine(deep_every=2, control_every=2, bank_kv=True, bank_pool=2, steps=2), MOVING, DEPTH)
+check("deep_every + control_every + pooled bank, two steps, supplied depth: runs; shallow frames run no ControlNet",
+      bool(torch.isfinite(a).all()) and [t.shallow for t in tms] == [0, 2, 0, 2, 0, 2] and [t.control for t in tms] == [2, 0, 2, 0, 2, 0])
+eng = new_engine(deep_every=2); eng._deep_ok = False
+a = run(eng, MOVING)[0]
+check("deep_every on a UNet it does not know: ignored, the plain picture (1e-5)", maxdiff(a, REF) < 1e-5)
+
+# --- gen_scale and the upscalers
+shapes = []
+eng = new_engine(width=128, height=128, gen_scale=0.5)
+hk = eng.unet.register_forward_pre_hook(lambda m, a_, kw=None: shapes.append(tuple(a_[0].shape[-2:])))
+a, tms = run(eng, BIG[:3]); hk.remove()
+check("gen_scale 0.5: the UNet works on a quarter of the latents, the picture comes out at full size",
+      shapes == [(8, 8)] * 3 and a.shape == (3, 3, 128, 128) and bool(torch.isfinite(a).all()) and eng.last_control.shape[-2:] == (64, 64), str(shapes))
+small = run(new_engine(), F.interpolate(BIG[:3], size=(64, 64), mode="bilinear", antialias=True))[0]
+check("gen_scale 0.5, plain upscale: exactly the 64 px engine's picture, enlarged", maxdiff(a, F.interpolate(small, size=(128, 128), mode="bilinear")) < 1e-5,
+      f"{maxdiff(a, F.interpolate(small, size=(128, 128), mode='bilinear')):.3g}")
+a1 = run(new_engine(width=128, height=128, gen_scale=1.0, upscale="guided", upscale_guide="depth"), BIG[:2])[0]
+b1 = run(old_engine(width=128, height=128), BIG[:2])[0]
+check("gen_scale 1 with an upscaler named: nothing to enlarge, the plain picture exactly", torch.equal(a1, b1))
+check("gen_scale picks sizes that are multiples of 16", new_engine(gen_scale=0.75)._gen_hw(512, 512) == (384, 384) and new_engine(gen_scale=0.6)._gen_hw(512, 448) == (304, 272)
+      and new_engine()._gen_hw(500, 300) == (500, 300))
+for up in ("bicubic", "latent", "guided", "model"):
+    eng = new_engine(width=128, height=128, gen_scale=0.5, upscale=up)
+    o, tms = run(eng, BIG[:3], DEPTH[:3] if up == "guided" else None)
+    check(f"gen_scale 0.5, upscale {up}: a stream runs, full-size finite pictures" + (" (no model file: falls back to bicubic)" if up == "model" else ""),
+          o.shape == (3, 3, 128, 128) and bool(torch.isfinite(o).all()) and 0 <= o.min() and o.max() <= 1)
+dec_sizes = []
+eng = new_engine(width=128, height=128, gen_scale=0.5, upscale="latent")
+hk = eng.vae.dec.register_forward_pre_hook(lambda m, a_: dec_sizes.append(tuple(a_[0].shape[-2:])))
+run(eng, BIG[:1]); hk.remove()
+check("upscale latent: the decoder gets a full-size latent", dec_sizes == [(16, 16)], str(dec_sizes))
+try:
+    run(new_engine(width=128, height=128, gen_scale=0.5, upscale="magic"), BIG[:1]); ok = False
+except ValueError:
+    ok = True
+check("upscale: an unknown name is an error", ok)
+
+# the guided upscaler on pictures where the right answer is known
+yy, xx = torch.meshgrid(torch.arange(128.0), torch.arange(128.0), indexing="ij")
+guide_l = ((xx + 0.3 * yy) > 70).float() * 0.6 + 0.2 + 0.1 * torch.sin(yy / 9)          # a sharp slanted edge on a slow wave
+guide = guide_l[None].expand(3, -1, -1).contiguous()
+truth = torch.stack([0.9 - 0.8 * guide_l, 0.1 + 0.5 * guide_l, 0.5 * torch.ones_like(guide_l)])   # "painted": follows the guide, one channel inverted
+shrink = lambda x: F.interpolate(x[None], size=(64, 64), mode="bilinear", antialias=True)[0]
+eng = new_engine(width=128, height=128, gen_scale=0.5, upscale="guided")
+g_up = eng._upscale(shrink(truth), guide)
+eng.cfg.upscale = "bilinear"; b_up = eng._upscale(shrink(truth), guide)
+eng.cfg.upscale = "bicubic"; c_up = eng._upscale(shrink(truth), guide)
+err = lambda x: (x - truth).abs().mean().item()
+check("guided upscale: where the painted picture follows the camera, edges come back (error under a third of bilinear's and under bicubic's), in a channel with inverted contrast too",
+      err(g_up) < 0.34 * err(b_up) and err(g_up) < err(c_up) and (g_up[0] - truth[0]).abs().mean() < 0.34 * (b_up[0] - truth[0]).abs().mean(),
+      f"guided {err(g_up):.4f} bilinear {err(b_up):.4f} bicubic {err(c_up):.4f}")
+check("guided upscale: sharper than bilinear at the edge (RMS gradient; the mean gradient of a clean edge does not change when it blurs)",
+      grad2(g_up) > 1.15 * grad2(b_up) and abs(grad2(g_up) / grad2(truth) - 1) < 0.2, f"{grad2(g_up):.4f} {grad2(b_up):.4f} truth {grad2(truth):.4f}")
+g2 = torch.Generator().manual_seed(4)
+texture = F.interpolate(torch.rand(1, 3, 32, 32, generator=g2), size=(64, 64), mode="bilinear")[0]     # painted texture the camera does not have
+flat = torch.full((3, 128, 128), 0.5)
+eng.cfg.upscale = "guided"
+check("guided upscale: where the camera is flat, painted texture is left exactly as bilinear leaves it (nothing blurred, nothing added)",
+      maxdiff(eng._upscale(texture, flat), F.interpolate(texture[None], size=(128, 128), mode="bilinear")[0]) < 1e-6)
+noise_guide = (0.5 + 0.2 * torch.randn(3, 128, 128, generator=g2)).clamp(0, 1)
+check("guided upscale: camera detail the painted picture does not follow is not copied in (within 0.02 of bilinear)",
+      (eng._upscale(shrink(truth), noise_guide) - b_up).abs().mean() < 0.02, f"{(eng._upscale(shrink(truth), noise_guide) - b_up).abs().mean():.4f}")
+eng.cfg.upscale_guide = "depth"
+eng._guide_d = guide[None]
+check("guided upscale with the supplied depth map as guide: same gain on the edge when the camera frame has none",
+      err(eng._upscale(shrink(truth), flat)) < 0.34 * err(b_up))
+eng._guide_d = None
+aa, bb = _local_affine(guide_l[None], truth, 2, 1e-6)
+check("the local fit recovers the slopes and offsets of an exact linear relation", abs(aa[0].median().item() + 0.8) < 0.02 and abs(aa[1].median().item() - 0.5) < 0.02
+      and abs(bb[0].median().item() - 0.9) < 0.02 and aa[2].abs().max() < 1e-3)
+import tempfile                                                                    # noqa: E402
+tmpdir = Path(tempfile.mkdtemp(prefix="sd_speed_test_"))
+torch.manual_seed(7)
+net = SRVGGCompact(num_feat=8, num_conv=3, upscale=2)
+torch.save({"params": net.state_dict()}, tmpdir / "up2.pth")
+got = load_upscaler(str(tmpdir / "up2.pth"))
+check("learned upscaler: an SRVGGNetCompact checkpoint loads with its width, depth and scale read from the weights",
+      got.upscale == 2 and len(got.body) == len(net.body) and torch.equal(got(BIG[:1, :, :20, :24]), net(BIG[:1, :, :20, :24]))
+      and got(BIG[:1, :, :20, :24]).shape == (1, 3, 40, 48))
+check("learned upscaler: the layer names are Real-ESRGAN's (body.N.weight; PReLU weights at odd N)",
+      sorted(net.state_dict())[:3] == ["body.0.bias", "body.0.weight", "body.1.weight"] and net.state_dict()["body.1.weight"].shape == (8,))
+net4 = SRVGGCompact(num_feat=8, num_conv=2, upscale=4); torch.save(net4.state_dict(), tmpdir / "up4.pth")
+eng = new_engine(width=128, height=128, gen_scale=0.5, upscale="model", upscale_model=str(tmpdir / "up4.pth"))
+o = run(eng, BIG[:2])[0]
+check("upscale model with a 4x checkpoint on a 2x job: runs, result brought down to the frame size", o.shape == (2, 3, 128, 128) and eng._upnet is not None and eng._upnet.upscale == 4
+      and bool(torch.isfinite(o).all()))
+a = run(new_engine(sharpen=0.5), MOVING)[0]
+check("sharpen: more local contrast than the plain picture, still in 0..1", grad(a) > 1.05 * grad(REF) and 0 <= a.min() and a.max() <= 1, f"{grad(a):.4f} {grad(REF):.4f}")
+
+# --- key frames and warping
+g3 = torch.Generator().manual_seed(11)
+tex = F.interpolate(torch.rand(1, 3, 40, 40, generator=g3), size=(160, 160), mode="bicubic", align_corners=False)[0].clamp(0, 1)
+A_, B_ = tex[:, 16:144, 16:144], tex[:, 14:142, 13:141]             # B_(p) = A_(p + (-3, -2)): the content moved 3 right, 2 down
+fl = torch.zeros(2, 128, 128); fl[0], fl[1] = -3.0, -2.0
+check("_warp: a whole-pixel flow is an exact shift (inside the border)", maxdiff(_warp(A_, fl)[:, 8:-8, 8:-8], B_[:, 8:-8, 8:-8]) < 1e-6)
+half = torch.zeros(2, 128, 128); half[0] = 0.5
+check("_warp: half a pixel is the mean of two neighbours", torch.allclose(_warp(A_, half)[:, :, :-1], (A_[:, :, :-1] + A_[:, :, 1:]) / 2, atol=1e-6))
+eng = new_engine(width=128, height=128, key_every=2, flow_size=128)
+f_est = eng._flow(B_, A_)
+check("flow (OpenCV DIS): finds a 3 by 2 pixel shift between two frames (median within half a pixel)",
+      abs(f_est[0, 16:-16, 16:-16].median().item() + 3) < 0.5 and abs(f_est[1, 16:-16, 16:-16].median().item() + 2) < 0.5,
+      f"{f_est[0].median().item():.2f} {f_est[1].median().item():.2f}")
+eng.cfg.flow_size = 64
+f_est = eng._flow(B_, A_)
+check("flow at half size: the vectors are scaled back to full-size pixels", abs(f_est[0, 16:-16, 16:-16].median().item() + 3) < 0.8 and f_est.shape == (2, 128, 128))
+check("warp_to before any painted frame: None", eng.warp_to(A_) is None)
+eng.cfg.flow_size = 128
+o0, _ = eng.step(A_[None])
+painted = o0[0]
+w1 = eng.warp_to(B_)
+shifted = _warp(painted, fl)
+check("warp_to: the painted picture moves with the camera (close to the painted picture shifted 3 by 2; far closer than not moving it)",
+      (w1 - shifted)[:, 16:-16, 16:-16].abs().mean() < 0.35 * (painted - shifted)[:, 16:-16, 16:-16].abs().mean(),
+      f"{(w1 - shifted)[:, 16:-16, 16:-16].abs().mean():.4f} vs {(painted - shifted)[:, 16:-16, 16:-16].abs().mean():.4f}")
+check("warp_to on the key frame itself: the painted picture back (1e-3)", maxdiff(eng.warp_to(A_), painted) < 1e-3, f"{maxdiff(eng.warp_to(A_), painted):.3g}")
+newobj = A_.clone(); newobj[:, 40:72, 40:72] = torch.tensor([1.0, 1.0, 1.0]).view(3, 1, 1)       # something appears that the key frame never saw
+w2 = eng.warp_to(newobj)
+k_ = eng._key
+fit = (F.interpolate(k_["a"][None], size=(128, 128), mode="bilinear")[0] * _luma(newobj)[None] + F.interpolate(k_["b"][None], size=(128, 128), mode="bilinear")[0]).clamp(0, 1)
+check("warp_to: where the camera shows something new the warp is not trusted: the local colour fit of the new camera pixels is shown there, the rest is still the painted picture",
+      (w2 - fit)[:, 48:64, 48:64].abs().mean() < 0.25 * (w2 - painted)[:, 48:64, 48:64].abs().mean() + 1e-3 and (w2 - painted)[:, 96:, 96:].abs().mean() < 0.01,
+      f"{(w2 - fit)[:, 48:64, 48:64].abs().mean():.4f} {(w2 - painted)[:, 48:64, 48:64].abs().mean():.4f} {(w2 - painted)[:, 96:, 96:].abs().mean():.4f}")
+eng = new_engine(width=128, height=128, key_every=3)
+a, tms = run(eng, BIG)
+check("key_every=3: frames 0 and 3 are painted, the rest are warps with no model pass", [t.warps for t in tms] == [0, 1, 1, 0, 1, 1] and [t.passes for t in tms] == [1, 0, 0, 1, 0, 0]
+      and eng.depth.calls == 2 and bool(torch.isfinite(a).all()) and tms[1].as_ms()["warps"] == 1 and tms[1].as_ms()["post"] > 0)
+plain128 = run(old_engine(width=128, height=128), BIG[[0, 3]])[0]
+check("key_every=3: the painted frames are the plain engine's, fed only those frames", torch.equal(a[[0, 3]], plain128))
+a, tms = run(new_engine(width=128, height=128, key_every=2), BIG_STATIC)
+check("key_every on a still scene: in-between frames equal the painted one (1e-3)", maxdiff(a[1], a[0]) < 1e-3 and maxdiff(a[3], a[2]) < 1e-3)
+eng = new_engine(width=128, height=128, key_every=4)
+_, t1 = eng.step(BIG[:1]); _, t2 = eng.step(BIG[1:2]); eng.set_prompt("another prompt"); _, t3 = eng.step(BIG[2:3])
+eng.apply_mod({"strength": 0.5}); _, t4 = eng.step(BIG[3:4]); _, t5 = eng.step(BIG[4:5])
+check("key_every: a new prompt or a moved slider paints a fresh frame at once", (t1.warps, t2.warps, t3.warps, t4.warps, t5.warps) == (0, 1, 0, 0, 1))
+eng = new_engine(width=128, height=128, key_every=2, flow="none")
+a, tms = run(eng, BIG[:2])
+k_ = eng._key
+fit = (F.interpolate(k_["a"][None], size=(128, 128), mode="bilinear")[0] * _luma(BIG[1])[None] + F.interpolate(k_["b"][None], size=(128, 128), mode="bilinear")[0]).clamp(0, 1)
+check("flow none: an in-between frame is the key frame's local colour fit applied to the new camera frame", tms[1].warps == 1 and maxdiff(a[1], fit) < 1e-5)
+o, tm = new_engine(width=128, height=128, key_every=2).step(BIG[:4])
+check("key_every inside one multi-frame call", tm.warps == 2 and tm.passes == 2 and o.shape[0] == 4)
+try:
+    new_engine(width=128, height=128, key_every=2, flow="psychic").step(BIG[:2]); ok = False
+except ValueError:
+    ok = True
+check("flow: an unknown name is an error", ok)
+
+# --- region of interest: a small square moves over a still background
+def squares(n=6, size=128, step=5, start=(20, 24), side=12, seed=9):
+    g = torch.Generator().manual_seed(seed)
+    bg = F.interpolate(torch.rand(1, 3, 8, 8, generator=g), size=(size, size), mode="bilinear")[0]
+    out = []
+    for i in range(n):
+        f = bg.clone(); y, x = start[0], start[1] + step * i
+        f[:, y:y + side, x:x + side] = torch.tensor([0.95, 0.9, 0.1]).view(3, 1, 1)
+        out.append(f)
+    return torch.stack(out)
+
+
+SQ = squares()
+ROI = dict(width=128, height=128, roi=64, roi_pad=8, roi_feather=4)
+check("_place: centred when there is room, pushed inside at the border, on the grid, None when the span is too wide",
+      _place(40, 72, 64, 128, 8) == 24 and _place(0, 30, 64, 128, 8) == 0 and _place(100, 128, 64, 128, 8) == 64 and _place(10, 90, 64, 128, 8) is None
+      and _place(33, 95, 64, 128, 32) == 32 and _place(34, 97, 64, 128, 32) is None)
+eng = new_engine(**ROI)
+lat = []
+hk = eng.unet.register_forward_pre_hook(lambda m, a_, kw=None: lat.append(tuple(a_[0].shape[-2:])))
+a, tms = run(eng, SQ); hk.remove()
+check("roi: the first frame is a full pass, later frames repaint a 64 px square (a quarter of the latents)",
+      [t.rois for t in tms] == [0, 1, 1, 1, 1, 1] and lat == [(16, 16)] + [(8, 8)] * 5 and [t.passes for t in tms] == [1] * 6, f"{[t.rois for t in tms]} {lat}")
+full = run(old_engine(width=128, height=128), SQ)[0]
+changed = (a[1] - a[0]).abs().amax(0) > 0
+ys, xs = torch.nonzero(changed, as_tuple=True)
+check("roi: only pixels near the moving square change; everything else is the cached picture, bit for bit",
+      torch.equal(a[0], full[0]) and 0 < changed.float().mean() < 0.25 and ys.min() >= 0 and ys.max() < 64 and xs.max() < 72 and bool(changed[20:32, 24:41].all()),
+      f"{changed.float().mean():.3f} y {ys.min()}-{ys.max()} x {xs.min()}-{xs.max()}")
+edge = (a[1] - a[0]).abs().amax(0)
+ring = edge[ys.min():ys.max() + 1, xs.min()]                    # the outermost changed column: inside the fade, so the step there is small
+check("roi: the square is blended in with a fade, not pasted (the outermost changed pixels differ by a fraction of the inner ones)",
+      ring.max() < 0.5 * edge[20:32, 24:41].max() + 1e-6, f"{ring.max():.4f} {edge[20:32, 24:41].max():.4f}")
+check("roi: the repainted square is close to what a full pass paints there (it sees the frame's noise, control map and bank)",
+      (a[1] - full[1])[:, 20:32, 29:41].abs().mean() < 0.5 * (a[0] - full[1])[:, 20:32, 29:41].abs().mean() + 0.02,
+      f"{(a[1] - full[1])[:, 20:32, 29:41].abs().mean():.4f} vs stale {(a[0] - full[1])[:, 20:32, 29:41].abs().mean():.4f}")
+eng = new_engine(**ROI)
+eps_seen = []
+run(eng, SQ[:1])
+bank_before = dict(eng.bank.prev)
+real_paint = eng._paint
+eng._paint = lambda f, d, P, tm, crop=None: (eps_seen.append(crop), real_paint(f, d, P, tm, crop))[1]
+run(eng, SQ[1:2])
+crop = eps_seen[0]
+oy, ox = 0, _place(8, 56, 64, 128, 8)
+check("roi: the crop gets the whole frame's noise and control map, cut at the square's place",
+      crop is not None and torch.equal(crop[1], eng._noise_fixed[..., oy // 8:oy // 8 + 8, ox // 8:ox // 8 + 8]) and crop[0].shape[-2:] == (64, 64)
+      and torch.equal(crop[0], eng.last_control[..., oy:oy + 64, ox:ox + 64]), f"ox {ox}")
+check("roi: a crop pass leaves the feature bank as the last full pass left it", all(eng.bank.prev[k] is v for k, v in bank_before.items()) and len(bank_before) > 0)
+eng = new_engine(**ROI)
+a, tms = run(eng, torch.cat([SQ[:2], SQ[1:2], SQ[1:2]]))
+check("roi: a frame in which nothing changed costs no pass", [t.passes for t in tms] == [1, 1, 0, 0] and [t.skips for t in tms] == [0, 0, 1, 1] and torch.equal(a[2], a[1]))
+eng = new_engine(**ROI)
+a, tms = run(eng, torch.cat([SQ[:2], BIG[:1], SQ[2:3]]))
+check("roi: when too much changes (a camera move) the frame gets a full pass", [t.rois for t in tms] == [0, 1, 0, 0] and [t.passes for t in tms] == [1, 1, 1, 1], str([t.rois for t in tms]))
+eng = new_engine(roi_refresh=3, **ROI)
+a, tms = run(eng, SQ)
+check("roi_refresh=3: a full pass at least every third frame", [t.rois for t in tms] == [0, 1, 1, 1, 0, 1], str([t.rois for t in tms]))
+eng = new_engine(**ROI)
+run(eng, SQ[:2]); eng.set_prompt("another prompt"); _, t3 = eng.step(SQ[2:3]); _, t4 = eng.step(SQ[3:4])
+check("roi: a new prompt repaints the whole frame", (t3.rois, t4.rois) == (0, 1))
+far = squares(n=3, step=45)
+a, tms = run(new_engine(**ROI), far)
+check("roi: a jump too far for one square is a full pass", [t.rois for t in tms] == [0, 0, 0])
+a, tms = run(new_engine(noise="fresh", **ROI), SQ[:3])
+check("roi: off with fresh noise (a crop could not match the frame's noise)", [t.rois for t in tms] == [0, 0, 0])
+for label, extra, dep in (("banked keys, pooled", dict(bank_kv=True, bank_pool=2), None), ("reused residuals and inner blocks", dict(control_every=2, deep_every=2), None),
+                          ("half-size generation with the guided upscaler", dict(gen_scale=0.5, upscale="guided"), None),
+                          ("supplied depth, soft control", dict(control_soft=0.5), SQ.mean(1, keepdim=True)), ("two steps, no control", dict(steps=2, control="none"), None),
+                          ("key frames", dict(key_every=2), None)):
+    a, tms = run(new_engine(**ROI, **extra), SQ, dep)
+    check(f"roi with {label}: a stream runs, squares are repainted", bool(torch.isfinite(a).all()) and sum(t.rois for t in tms) >= 2 and a.shape == (6, 3, 128, 128),
+          str([t.rois for t in tms]))
+a, tms = run(new_engine(width=128, height=128, roi=64, gen_scale=0.75), SQ[:3])
+check("roi with a generation size that does not land on whole latents: full passes, no crash", [t.rois for t in tms] == [0, 0, 0] and bool(torch.isfinite(a).all()))
+
+# --- everything together, and the timings
+for p in ("fastest",):
+    eng = new_engine(preset=p, width=128, height=128, key_every=2, roi=64, roi_pad=8, roi_feather=4, sharpen=0.3, control_soft=0.3, bank_pick=True)
+    a, tms = run(eng, SQ, SQ.mean(1, keepdim=True))
+    ms = tms[1].as_ms()
+    check(f"preset {p} with key frames, roi, sharpening and soft control on top: a stream runs; the timings carry the new counters",
+          bool(torch.isfinite(a).all()) and a.shape == (6, 3, 128, 128) and {"warps", "rois", "shallow", "post", "skips", "control", "depth"} <= set(ms), str(ms))
+dynamo.reset()
+eng = new_engine(compile="backend:aot_eager", deep_every=2, attn_down=2, attn_down_tokens=64, control_soft=0.4, gen_scale=0.5, upscale="guided", width=128, height=128, roi=64,
+                 roi_pad=8, roi_feather=4)
+try:
+    a, tms = run(eng, SQ)
+    b = run(new_engine(bank_fill=True, deep_every=2, attn_down=2, attn_down_tokens=64, control_soft=0.4, gen_scale=0.5, upscale="guided", width=128, height=128, roi=64,
+                       roi_pad=8, roi_feather=4), SQ)[0]
+    check("compile with the second set (shallow passes, soft control, small generation, roi crops): no fallback, same output as uncompiled (1e-4)",
+          not eng._compile_failed and maxdiff(a, b) < 1e-4 and sum(t.rois for t in tms) >= 2, f"{eng._compile_failed} {maxdiff(a, b):.3g} {[t.rois for t in tms]}")
+    eng2 = new_engine(compile="backend:aot_eager", deep_every=2, key_every=2, roi=64, roi_pad=8, roi_feather=4, width=128, height=128)
+    eng2.compile("backend:aot_eager")
+    check("compile(): the warm-up runs with key frames, roi and deep_every on and leaves a clean state", not eng2._compile_failed and eng2.n_latents == 0 and eng2._key is None
+          and eng2._roi is None and eng2._deep is None)
+except Exception as e:      # noqa: BLE001
+    check("compile with the second set", False, f"{type(e).__name__}: {e}")
+dynamo.reset()
+
+# ---------------------------------------------------------------- 9. the bench's numbers, --sd-opt, and the sweep files
+import importlib.util, json                                                        # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("sd_bench", ROOT / "bench" / "sd_bench.py")
+sd_bench = importlib.util.module_from_spec(spec); spec.loader.exec_module(sd_bench)
+sharp_src = torch.stack([guide, guide.flip(-1)])
+m_same = sd_bench.sharpness(sharp_src, sharp_src)
+m_blur = sd_bench.sharpness(F.avg_pool2d(sharp_src, 5, 1, 2), sharp_src)
+m_shift = sd_bench.sharpness(torch.roll(sharp_src, 9, -1), sharp_src)
+check("bench: a blurred output has lower sharp_rms and sharp_at_edges; its mean gradient barely moves (why the RMS is reported)",
+      m_blur["sharp_rms"] < 0.7 * m_same["sharp_rms"] and m_blur["sharp_at_edges"] < 0.7 * m_same["sharp_at_edges"] and m_blur["sharp"] > 0.85 * m_same["sharp"]
+      and m_same["sharp_ratio"] == 1.0 and m_same["edge_corr"] > 0.99, f"{m_same} {m_blur}")
+check("bench: an output whose edges are not where the input's are has a low edge_corr and low sharp_at_edges",
+      m_shift["edge_corr"] < 0.3 and m_shift["sharp_at_edges"] < 0.5 * m_same["sharp_at_edges"], str(m_shift))
+o = sd_engine.parse_opts(["gen_scale=0.75", "upscale=guided", "bank-kv=1", "roi=256", "control_soft=0.5", "channels_last=off"])
+check("--sd-opt: values are typed by the field", o == {"gen_scale": 0.75, "upscale": "guided", "bank_kv": True, "roi": 256, "control_soft": 0.5, "channels_last": False}
+      and SDConfig(preset="fast", **o).skip_similar == 0.02, str(o))
+bad = 0
+for pair in ("nonsense=1", "gen_scale", "roi=big", "bank_kv=maybe"):
+    try:
+        sd_engine.parse_opts([pair])
+    except ValueError:
+        bad += 1
+check("--sd-opt: an unknown field, a missing value and a value of the wrong type are errors that name the option", bad == 4)
+META = ("name", "group", "style", "scene", "prompt", "note", "depth_video")
+sweeps = sorted((ROOT / "bench" / "sweeps").glob("sd_speed2*.json"))
+ok, n_run, why = len(sweeps) >= 1, 0, ""
+seen_fields = set()
+for sw in sweeps:
+    for entry in json.loads(sw.read_text()):
+        cfg = {k: v for k, v in entry.items() if k not in META}
+        seen_fields |= set(cfg)
+        try:
+            SDConfig(**cfg)                                         # as the bench builds it
+            if not entry.get("note"):
+                raise ValueError("no note")
+            if sw.name != "sd_speed2.json":
+                continue
+            tiny = dict(cfg) | {"width": 128, "height": 128}        # the same options on the tiny models, 128 px
+            if tiny.get("roi"):
+                tiny |= {"roi": 64, "roi_pad": 8, "roi_feather": 4}
+            if tiny.get("compile"):
+                tiny["compile"] = "backend:aot_eager"
+            eng = new_engine(**tiny)
+            a, tms = run(eng, SQ[:4], SQ[:4].mean(1, keepdim=True))
+            n_run += 1
+            if not (bool(torch.isfinite(a).all()) and a.shape == (4, 3, 128, 128) and not eng._compile_failed):
+                raise ValueError("bad output")
+        except Exception as e_:      # noqa: BLE001
+            ok, why = False, f"{sw.name} {entry.get('name')}: {type(e_).__name__}: {e_}"
+dynamo.reset()
+check(f"every entry of bench/sweeps/sd_speed2*.json builds an SDConfig and has a note; each of the {n_run} in sd_speed2.json runs a 4-frame stream on the tiny models", ok and n_run > 40, why)
+check("the sweep covers every new option", {"bank_pick", "attn_down", "deep_every", "gen_scale", "upscale", "sharpen", "key_every", "flow", "roi", "control_soft", "control_blur",
+                                         "control_fine", "control_blocks", "upscale_guide", "control_grow", "start_blur"} <= seen_fields, str(sorted(seen_fields)))
+
 # ---------------------------------------------------------------- 7. MPS (source scan only: there is no Mac here)
 eng = new_engine(compile="default", channels_last=True)
 eng.device = torch.device("mps")
@@ -608,6 +1069,8 @@ bad = []
 for label, text in (("sd_engine.py", src), ("depth.py", dsrc)):
     for n, line in enumerate(text.splitlines(), 1):
         code = line.split("#")[0]
+        if "mps-guarded" in line:       # a line that says where its operation is kept off MPS
+            continue
         if "antialias=True" in code and ".cpu()" not in code:
             bad.append(f"{label}:{n} antialias on a device tensor")
         for pat in ("adaptive_avg_pool", "adaptive_max_pool", '"bicubic"', '"area"', "float64", ".double()", "torch.fft", "grid_sample", "unfold(",

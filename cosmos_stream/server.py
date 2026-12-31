@@ -83,7 +83,8 @@ LIMITS = {"steps": (1, 30), "strength": (0.05, 1.0), "shift": (0.5, 20.0), "wind
           "emph_up": (1.0, 2.0), "emph_down": (0.1, 1.0)}
 CHOICES = {"bank": ("none", "prev", "anchor", "anchor+prev"), "feedback_mode": ("delta", "blend"), "cache": ("replay", "last_step", "exact"), "noise": ("fresh", "fixed"), "sampler": ("euler", "renoise")}
 PREVIEWS = ("none", "control")
-MOD_NUM = {"strength": LIMITS["strength"], "control_scale": LIMITS["control_scale"], "mix": (0.0, 1.0)}
+MOD_NUM = {"strength": LIMITS["strength"], "control_scale": LIMITS["control_scale"], "mix": (0.0, 1.0),
+           "control_soft": (0.0, 1.0)}      # sd engine: how loosely the depth map is followed (SDConfig.control_soft)
 MOD_TEXT = {"prompt_b": 6000, "suffix": 600}
 
 
@@ -693,6 +694,12 @@ def build_engine(args):
         tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps or 4, 4), control=args.control, fps=args.fps,
                               merge_control=True, merge_replay=True,          # same picture, two forwards fewer per latent
                               **({"window": args.nano_window} if args.nano_window else {}))
+        if getattr(args, "nano_opts", ""):      # any TransferConfig field, e.g. '{"hist_pool": 2, "reuse_static": true}'
+            import json as _json
+            for k, v in _json.loads(args.nano_opts).items():
+                if not hasattr(tcfg, k):
+                    raise SystemExit(f"--nano-opts: TransferConfig has no field {k!r}")
+                setattr(tcfg, k, v)
         if args.engine == "nano-mlx":
             from .mlx_transfer import TransferStreamMLX
             return TransferStreamMLX(args.model, args.taehv, tcfg, dtype=args.dtype, quant=args.quant)
@@ -705,9 +712,10 @@ def build_engine(args):
             eng.compile()
         return eng
     if args.engine == "sd":
-        from .sd_engine import SDConfig, SDTurboStream
+        from .sd_engine import SDConfig, SDTurboStream, parse_opts
         w, h = max(256, args.width // 64 * 64), max(256, args.height // 64 * 64)
-        scfg = SDConfig(width=w, height=h, steps=min(args.steps or 1, 4), strength=args.sd_strength, feedback=0.0, preset=args.sd_preset)
+        scfg = SDConfig(**({"width": w, "height": h, "steps": min(args.steps or 1, 4), "strength": args.sd_strength, "feedback": 0.0,
+                            "preset": args.sd_preset} | parse_opts(args.sd_opt)))
         if args.sd_backend != "torch":          # the owner's compiled Core ML graphs, when they are on this Mac
             from . import sd_coreml
             ok, why = sd_coreml.available()
@@ -770,8 +778,13 @@ def main():
     ap.add_argument("--sd-backend", default="torch", choices=("torch", "coreml", "auto"),
                     help="sd engine: PyTorch (with memory), or Diffusion Studio's Core ML graphs on a Mac (no memory, 512x512; docs/COREML.md)")
     ap.add_argument("--nano-window", type=int, default=0, help="nano engines: latent frames of history (default 6; 3 is faster)")
-    ap.add_argument("--sd-preset", default="", choices=("", "fast", "faster"),
-                    help="SD-Turbo engine: a set of speed options (see SDConfig in sd_engine.py). Not yet timed on real weights")
+    ap.add_argument("--nano-opts", default="", help="nano engines: a JSON object of TransferConfig fields to set, for the speed options "
+                    "in docs/NANO_SPEED.md, e.g. '{\"steps\": 2, \"hist_pool\": 2}'. The second-round options are untested on real weights")
+    ap.add_argument("--sd-preset", default="", choices=("", "fast", "faster", "fastest", "fast-r6", "faster-r6"),
+                    help="SD-Turbo engine: a set of speed options (see PRESETS in sd_engine.py and docs/SD_SPEED.md)")
+    ap.add_argument("--sd-opt", action="append", default=[], metavar="FIELD=VALUE",
+                    help="SD-Turbo engine: set any SDConfig field, e.g. --sd-opt gen_scale=0.75 --sd-opt upscale=guided "
+                         "--sd-opt control_soft=0.5 (repeatable; a value other than the field's default wins over --sd-preset)")
     ap.add_argument("--fast", action="store_true", help="without a student: 1 step, no extra cache pass, short window")
     ap.add_argument("--compile", action="store_true", help="torch.compile the pass (torch, sd and nano engines; ignored on a Mac GPU for sd)")
     ap.add_argument("--skip-static", type=float, default=0.0); ap.add_argument("--motion-noise", type=float, default=0.0)

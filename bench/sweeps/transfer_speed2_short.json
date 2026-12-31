@@ -1,0 +1,93 @@
+[
+ {
+  "name": "ref_2step_480",
+  "group": "hist480",
+  "note": "Reference for this sheet: 2 steps, merged forwards, folded attention, window 6. Same picture as the plain 2-step engine. Expect about 15.4 fps on an A100, 4.8 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "pool2_ctrl1_2step_480",
+  "group": "hist480",
+  "note": "Both: 2,362 keys per pass, half the attention work. The main history candidate. Expect about 17.3 fps on an A100, 5.4 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true,
+  "hist_pool": 2,
+  "hist_control_keep": 1
+ },
+ {
+  "name": "stride2_w4_2step_480",
+  "group": "hist480",
+  "note": "Window 4, thinned: the newest latent and one even-indexed one, so it reaches 2 to 3 latents back instead of 2. Same cost as w4. Expect about 16.5 fps on an A100, 5.2 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true,
+  "window": 4,
+  "hist_stride": 2
+ },
+ {
+  "name": "reuse_ref_2step_480",
+  "group": "reuse480",
+  "note": "Reference for the reuse sheet: the same still-camera control (frozen from frame 9 except a box of 30% x 70%), everything regenerated. Expect about 15.4 fps on an A100, 4.8 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true,
+  "static_from": 9,
+  "static_outside": "0.35,0.2,0.65,0.9"
+ },
+ {
+  "name": "reuse_rolling8_2step_480",
+  "group": "reuse480",
+  "note": "Only changed tokens are regenerated, plus the 1/8 that waited longest. Fps assumes 30% of the tokens change (the box and its rim). Look for: seams around the box, the still part freezing or drifting, flicker where tokens are redone. Expect about 29.9 fps on an A100, 9.4 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "attn_fold": true,
+  "reuse_static": true,
+  "static_from": 9,
+  "static_outside": "0.35,0.2,0.65,0.9",
+  "reuse_rolling": true
+ },
+ {
+  "name": "reuse_still_rolling8_2step_480",
+  "group": "reuse480",
+  "note": "Fully still control from frame 9: the best case. Only the rolling eighth is regenerated. Expect about 61.1 fps on an A100, 19.2 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "attn_fold": true,
+  "reuse_static": true,
+  "static_from": 9,
+  "static_outside": "",
+  "reuse_rolling": true
+ },
+ {
+  "name": "up_352_to_480_bicubic",
+  "group": "up352",
+  "note": "640x352 generated, 832x480 shown: bicubic resize of the frames with a light unsharp mask. Expect about 28.8 fps on an A100, 9.0 on an L4 (arithmetic, not measured).",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true,
+  "width": 640,
+  "height": 352,
+  "out_width": 832,
+  "out_height": 480,
+  "upscale": "bicubic",
+  "upscale_sharpen": 0.3
+ },
+ {
+  "name": "fp8_mlp_2step_480",
+  "group": "quant480",
+  "note": "FP8 weights and activations in the MLP linears (78% of the tower) through torchao. Needs FP8 kernels: runs on an L4, RTX 40/50, H100; on an A100 the entry is recorded as skipped. Published for like models: about 1.2x (torchao Flux 1.21x, NVIDIA's own FP8 Nano 1.19 to 1.22x on an RTX 5070). On an L4 expect about 5.8 fps against 4.8 for the reference; needs --compile to show its best. Look for colour shifts and loss of fine detail against ref_2step_480.",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true,
+  "quant": "fp8"
+ }
+]

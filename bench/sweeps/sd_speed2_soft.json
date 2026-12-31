@@ -1,0 +1,95 @@
+[
+ {
+  "name": "base_soft",
+  "group": "soft",
+  "style": "pixar",
+  "note": "baseline: the depth map held at full strength"
+ },
+ {
+  "name": "control_scale_05",
+  "group": "soft",
+  "style": "pixar",
+  "note": "the old way to loosen: every residual at half strength",
+  "control_scale": 0.5
+ },
+ {
+  "name": "control_soft_03",
+  "group": "soft",
+  "style": "pixar",
+  "note": "map and start image blurred 5 px, fine residuals at half",
+  "control_soft": 0.3
+ },
+ {
+  "name": "control_soft_06",
+  "group": "soft",
+  "style": "pixar",
+  "note": "map and start image blurred 10 px, fine residuals at 0.16: outlines should start to be the model's, not the primitive's",
+  "control_soft": 0.6
+ },
+ {
+  "name": "control_soft_10",
+  "group": "soft",
+  "style": "pixar",
+  "note": "map and start image blurred 16 px, mid block only: layout only",
+  "control_soft": 1.0
+ },
+ {
+  "name": "control_blur_12",
+  "group": "soft",
+  "style": "pixar",
+  "note": "the map blurred alone (the start image keeps its hard outline: expected to help less than control_soft)",
+  "control_blur": 12.0
+ },
+ {
+  "name": "control_fine_01",
+  "group": "soft",
+  "style": "pixar",
+  "note": "diffusers' guess_mode weights alone (no blur)",
+  "control_fine": 0.1
+ },
+ {
+  "name": "control_mid",
+  "group": "soft",
+  "style": "pixar",
+  "note": "mid block only, sharp map",
+  "control_blocks": "mid"
+ },
+ {
+  "name": "control_coarse",
+  "group": "soft",
+  "style": "pixar",
+  "note": "mid block and the 16x16 and 8x8 residuals",
+  "control_blocks": "coarse"
+ },
+ {
+  "name": "control_soft_06_strength_10",
+  "group": "soft",
+  "style": "pixar",
+  "note": "soft control and full repaint (strength 1 ignores the camera's colours), for a stick figure that should become a person",
+  "control_soft": 0.6,
+  "strength": 1.0
+ },
+ {
+  "name": "control_soft_06_grow_8",
+  "group": "soft",
+  "style": "pixar",
+  "note": "the same with near things grown by 8 px first: thin limbs thicken before the blur",
+  "control_soft": 0.6,
+  "control_grow": 8.0
+ },
+ {
+  "name": "start_blur_12",
+  "group": "soft",
+  "style": "pixar",
+  "note": "only the start image blurred: shows how much of the stick outline came through the img2img start",
+  "start_blur": 12.0
+ },
+ {
+  "name": "no_control_start_blur_12",
+  "group": "soft",
+  "style": "pixar",
+  "note": "no ControlNet at all, layout from the blurred start image only (docs/CONTROL.md's home-made blur control): saves the ControlNet's 22 ms if it holds",
+  "control": "none",
+  "start_blur": 12.0
+ }
+]

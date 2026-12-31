@@ -86,7 +86,7 @@ async def start_upstreams():
 def start_server(port, tmp, *extra):
     log = open(Path(tmp) / f"server{port}.log", "w")
     cmd = [sys.executable, "-m", "cosmos_stream.server", "--engine", "mock", "--model", ARGS.model, "--taehv", ARGS.taehv,
-           "--port", str(port), *extra]
+           "--port", str(port), "--no-llm-warm", *extra]
     return subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT), log
 
 
@@ -146,7 +146,10 @@ async def main(tmp):
                          "stream": True, "tools": [1], "top_p": 0.5, "stop": "}", "response_format": {"type": "json_object"}, "n": 4}, 900)
     check("clean_request keeps only the agreed fields, clamped",
           c == {"messages": [{"role": "user", "content": "hi"}], "model": "m", "temperature": 2.0, "top_p": 0.5, "max_tokens": 900, "stop": ["}"],
-                "response_format": {"type": "json_object"}}, str(c))
+                "response_format": {"type": "json_object"}, "stream": True}, str(c))
+    c = L.clean_request({"messages": [{"role": "user", "content": "hi"}], "stream": "yes", "top_k": 1, "grammar": "root ::= \"a\"", "seed": 3}, 900)
+    check("clean_request: top_k and a grammar are kept, stream only when it is true", c == {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 900,
+          "top_k": 1, "grammar": "root ::= \"a\""}, str(c))
     for bad in ({}, {"messages": []}, {"messages": [{"role": "tool", "content": "x"}]}, {"messages": [{"role": "user", "content": [1]}]}, [1]):
         try:
             L.clean_request(bad, 900); ok = False
@@ -190,14 +193,14 @@ async def main(tmp):
             check("no model: the route says so with 404", s == 404 and d["error"]["code"] == "no_llm", f"{s} {d}")
 
             # ---- happy path, OpenAI dialect
-            s, d, h = await post(http, 8784, chat_body("make this a beach", top_p=0.9, tools=[{"x": 1}], stream=True, user="me"))
+            s, d, h = await post(http, 8784, chat_body("make this a beach", top_p=0.9, tools=[{"x": 1}], top_k=5, grammar="root ::= \"a\"", user="me"))
             sent = SEEN["openai"][-1] if SEEN["openai"] else {}
             check("happy path: 200 and the answer without the think block",
                   s == 200 and d["choices"][0]["message"]["content"] == "{\"name\":\"beach\",\"objects\":[]}", f"{s} {d}")
             check("happy path: usage and timing", s == 200 and d["usage"] == {"prompt_tokens": 12, "completion_tokens": 9, "total_tokens": 21} and
                   d["timing"]["model"] == "test-model" and d["timing"]["total_ms"] > 0 and d["timing"]["output_tokens"] == 9, str(d))
             b = sent.get("body", {})
-            check("upstream got only the agreed fields, the server's model, stream false",
+            check("upstream got only the agreed fields, the server's model, stream false (top_k and grammar are not for a plain OpenAI server)",
                   set(b) == {"model", "messages", "temperature", "max_tokens", "top_p", "stream"} and b["model"] == "test-model" and b["stream"] is False, str(b))
             check("max_tokens is capped by --llm-max-tokens", b.get("max_tokens") == 200, str(b.get("max_tokens")))
             check("upstream got the key as a Bearer header", sent.get("auth") == f"Bearer {KEY}")
@@ -373,6 +376,14 @@ async def main(tmp):
             check("local: sampling and a short max_tokens", s == 200 and d3["usage"]["completion_tokens"] <= 5, f"{s} {d3}")
             s, d4, h = await post(http, 8789, chat_body("make this a city", temperature=0, stop=["zzz"]) | {"messages": [{"role": "user", "content": "box sphere"}]})
             print(f"     local answers: {[x['choices'][0]['message']['content'] for x in (d3, d4) if x and 'choices' in x]}")
+            # the same answer, streamed: transformers hands out the text while the model writes
+            async with http.post("http://127.0.0.1:8789/llm/v1/chat/completions", json=chat_body("make this a city", temperature=0, stream=True)) as r:
+                ctype, body = r.headers.get("Content-Type", ""), (await r.read()).decode()
+            ev = [json.loads(l[5:]) for l in body.splitlines() if l.startswith("data:") and l[5:].strip() != "[DONE]"]
+            streamed = "".join(e["choices"][0]["delta"].get("content", "") for e in ev if e.get("choices"))
+            check("local, streamed: server-sent events whose pieces add up to the same answer",
+                  "event-stream" in ctype and d and streamed == d["choices"][0]["message"]["content"] and body.rstrip().endswith("data: [DONE]") and
+                  ev[-1].get("usage", {}).get("completion_tokens", 0) >= 1 and ev[-1]["timing"]["output_tokens"] >= 1, f"{ctype} {streamed!r} {body[-300:]}")
             a, b2 = await asyncio.gather(post(http, 8789, chat_body("a city")), post(http, 8789, chat_body("a beach")))
             check("local: two at once, one answers and one gets 429", sorted((a[0], b2[0])) == [200, 429], f"{a[0]} {b2[0]}")
             async with http.get("http://127.0.0.1:8789/health") as r:

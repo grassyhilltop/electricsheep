@@ -16,6 +16,14 @@ first, so compile time is not in the numbers; use it with the entries that set p
 "fps" counts the control encode, the passes and the decode. It does not count making the control from the clip
 (Depth Anything, Canny): that is "control_prep_ms_per_4_frames", and "fps_with_control_prep" adds it.
 In a merged forward the time is split between the two pass columns by token count.
+
+Second round (bench/sweeps/transfer_speed2*.json, docs/NANO_SPEED.md): entries may set the history options, reuse_static,
+out_width / out_height and quant. An entry with another "quant" than the engine has reloads the engine (quantisation
+cannot be undone). For reuse_static the clip matters: --static-from K holds the control still from frame K on, and
+--static-outside x0,y0,x1,y1 (fractions of the frame) lets it keep moving inside that box only, which is what a still
+camera on a 3D scene with one moving object gives. A sweep entry can set "static_from" / "static_outside" for itself. The result then has the mean share of tokens regenerated.
+"delay_ms" is the live delay this speed implies when frames arrive at the rate the engine makes them: a group of four
+must be complete before it is encoded, so the oldest frame of a group waits three frame times, then the latent time.
 """
 import argparse, json, sys, time
 from pathlib import Path
@@ -31,7 +39,9 @@ ap.add_argument("--out", required=True); ap.add_argument("--sweep", required=Tru
 ap.add_argument("--prompt", default="A person sits at a desk in a room and waves at the camera, daylight, realistic.")
 ap.add_argument("--frames", type=int, default=61); ap.add_argument("--tag", default="")
 ap.add_argument("--low-vram", type=int, default=1); ap.add_argument("--device", default=None); ap.add_argument("--dtype", default=None)
-ap.add_argument("--compile", action="store_true")
+ap.add_argument("--compile", action="store_true"); ap.add_argument("--compile-mode", default="reduce-overhead")
+ap.add_argument("--static-from", type=int, default=0, help="hold the control video still from this frame on (0 = off)")
+ap.add_argument("--static-outside", default="", help="with --static-from: x0,y0,x1,y1 in fractions; the control keeps moving inside this box")
 ap.add_argument("--wan-vae", action="store_true", help="also run each entry with the real Wan 2.2 VAE for the control latents and the "
                 "decode (slow, whole clip at once): tells an engine problem from a TAEHV one. Needs vae/ weights in the model folder")
 args = ap.parse_args()
@@ -42,14 +52,28 @@ eng, results, sheets = None, [], {}
 for entry in json.loads(Path(args.sweep).read_text()):
     entry = dict(entry)
     name, group, prompt, note = entry.pop("name"), entry.pop("group", "main"), entry.pop("prompt", args.prompt), entry.pop("note", None)
+    static_from, static_outside = int(entry.pop("static_from", args.static_from)), entry.pop("static_outside", args.static_outside)
     cfg = TransferConfig(**entry)
+    if eng is not None and getattr(eng, "quant_applied", "") != cfg.quant:      # other arithmetic: load the weights again
+        del eng; eng = None
+        import gc
+        gc.collect()        # the engine holds reference cycles; without this its GPU memory can outlive the del
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     if eng is None:
         t0 = time.time()
-        eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram), full_vae=args.wan_vae)
+        try:
+            eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram), full_vae=args.wan_vae)
+        except RuntimeError as e:
+            if not cfg.quant:
+                raise
+            r = {"name": name + args.tag, "group": group, "config": entry, "skipped": str(e), "note": note}   # e.g. no FP8 kernels on this GPU
+            results.append(r); print(json.dumps(r), flush=True)
+            (out / f"results{args.tag}.json").write_text(json.dumps(results, indent=2)); continue
         print(f"loaded on {eng.device} ({eng.dtype}) in {time.time() - t0:.1f}s", flush=True)
     if args.compile:        # graphs of the entry before are of no use to this one: start clean
         import torch._dynamo
-        torch._dynamo.reset(); eng.compile()
+        torch._dynamo.reset(); eng.compile(args.compile_mode)
     eng.cfg = cfg; eng.reset()
     t0 = time.time(); eng.set_prompt(prompt); t_prompt = time.time() - t0
     src = read_video(args.video, cfg.width, cfg.height, max_frames=args.frames)
@@ -59,6 +83,13 @@ for entry in json.loads(Path(args.sweep).read_text()):
     eng._sync(); t0 = time.perf_counter()
     control = given if given is not None else eng.make_control(src)
     eng._sync(); prep_ms = 0.0 if given is not None else (time.perf_counter() - t0) / src.shape[0] * 4000
+    if static_from > 0 and control.shape[0] > static_from:
+        K = static_from; still = control[K:K + 1].expand(control.shape[0] - K, -1, -1, -1).clone()
+        if static_outside:
+            x0, y0, x1, y1 = (float(v) for v in static_outside.split(","))
+            H, W = control.shape[-2:]; ys, xs = slice(int(y0 * H), int(y1 * H)), slice(int(x0 * W), int(x1 * W))
+            still[:, :, ys, xs] = control[K:, :, ys, xs]
+        control = torch.cat([control[:K], still])
     if getattr(eng, "depth", None) is not None:
         eng.depth.reset()
     if args.compile:
@@ -76,6 +107,11 @@ for entry in json.loads(Path(args.sweep).read_text()):
     per_frame = sum(t.total for t, _ in warm) / sum(n for _, n in warm)
     pick = lambda k: round(sum(getattr(t, k) for t, _ in warm) / len(warm) * 1000, 1)
     n = min(video.shape[0], src.shape[0])
+    if video.shape[-2:] != src.shape[-2:]:                 # out_width / out_height: compare and show at the output size
+        src = torch.nn.functional.interpolate(src, size=video.shape[-2:], mode="bilinear", align_corners=False)
+        control = torch.nn.functional.interpolate(control.float(), size=video.shape[-2:], mode="bilinear", align_corners=False)
+    wc = costs[cfg.window + 1:] if len(costs) > cfg.window + 3 else costs[1:]
+    mean = lambda k: round(sum(float(c.get(k, 0) or 0) for c in wc) / max(len(wc), 1), 3)
     d_out = (luma(video[1:n]) - luma(video[:n - 1])).abs().mean().item(); d_in = (luma(src[1:n]) - luma(src[:n - 1])).abs().mean().item()
     r = {"name": name + args.tag, "group": group, "engine": "nano-sim-transfer", "prompt": prompt, "config": entry, "device": str(eng.device),
          "dtype": str(eng.dtype), "fps": round(1 / per_frame, 2), "ms_per_4_frames": round(per_frame * 4000, 1),
@@ -84,6 +120,11 @@ for entry in json.loads(Path(args.sweep).read_text()):
          "token_passes_per_latent": costs[-1].get("token_passes"), "tokens_per_latent": costs[-1].get("tokens"),
          "context_keys": costs[-1].get("context_keys"), "context_slots": costs[-1].get("context_slots"),
          "control_prep_ms_per_4_frames": round(prep_ms, 1), "fps_with_control_prep": round(4 / (per_frame * 4 + prep_ms / 1000), 2),
+         "token_passes_mean": mean("token_passes"), "forwards_mean": mean("forwards"),
+         "changed_fraction_mean": mean("changed_fraction") if cfg.reuse_static else None,
+         "quant": getattr(eng, "quant_applied", ""), "out_size": [int(video.shape[-1]), int(video.shape[-2])],
+         "delay_ms": {"newest_frame_of_a_group": round(per_frame * 4000, 1), "oldest_frame_of_a_group": round(per_frame * 7000, 1)},
+         "static_from": static_from, "static_outside": static_outside,
          "compiled": bool(args.compile), "note": note, "set_prompt_s": round(t_prompt, 2), "frames": int(video.shape[0]),
          "flicker_vs_clip": round(d_out / max(d_in, 1e-6), 3),
          "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if eng.device.type == "cuda" else None}

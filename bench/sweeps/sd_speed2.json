@@ -1,0 +1,450 @@
+[
+ {
+  "name": "base",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "baseline: 6.6 fps on a T4, 12 on an L4 (round 6)"
+ },
+ {
+  "name": "channels_last",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "same arithmetic; expect the same sharp numbers, a few ms faster",
+  "channels_last": true
+ },
+ {
+  "name": "bank_kv",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "same arithmetic; expect the same sharp numbers, a few ms faster",
+  "bank_kv": true
+ },
+ {
+  "name": "bank_kv_pool2",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "suspect 2 for softness: banked values are 2x2 averages. Expect sharp_rms down, follow unchanged, the largest saving of the old preset",
+  "bank_kv": true,
+  "bank_pool": 2
+ },
+ {
+  "name": "bank_kv_pool2_pick",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "the same saving with real tokens instead of averages; expect sharp_rms back near base",
+  "bank_kv": true,
+  "bank_pool": 2,
+  "bank_pick": true
+ },
+ {
+  "name": "depth_266",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "suspect 3: a smaller depth input. Expect a small loss in edge_corr, about 4 ms saved",
+  "depth_size": 266
+ },
+ {
+  "name": "control_half",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "suspect 1, after the fix (averaged clean latent, aligned). Round 6, before the fix: follow 0.83 -> 0.75 for 4 ms. Expect it still below base: the ControlNet sees a 256 px picture",
+  "control_half": true
+ },
+ {
+  "name": "control_every2",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "round 6: 11 ms saved, follow unchanged; structure lags one frame on fast motion",
+  "control_every": 2
+ },
+ {
+  "name": "skip_similar",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "only acts on still frames",
+  "skip_similar": 0.02
+ },
+ {
+  "name": "fast",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "new fast = channels_last + bank_kv + skip_similar: expect base's sharp, follow and edge numbers exactly (psnr_vs_first above 40 dB) and a modest gain",
+  "preset": "fast"
+ },
+ {
+  "name": "faster",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "new faster = fast + bank_pool 2 + depth 266 + control_every 2: no control_half; expect follow near base (round 6 control_every2 kept 0.826)",
+  "preset": "faster"
+ },
+ {
+  "name": "fast_r6",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "the round 6 fast (with control_half, now fixed), for comparison: 9.0 fps then",
+  "preset": "fast-r6"
+ },
+ {
+  "name": "faster_r6",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "the round 6 faster, for comparison: 9.9 fps then",
+  "preset": "faster-r6"
+ },
+ {
+  "name": "base_unet",
+  "group": "unet",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "attn_down2",
+  "group": "unet",
+  "style": "pixar",
+  "note": "ToDo on the five 64x64 self-attention layers: a quarter of the keys. Guess 8 to 15 ms of the 87 ms UNet at 512 px; look for loss of fine texture",
+  "attn_down": 2
+ },
+ {
+  "name": "deep_every2",
+  "group": "unet",
+  "style": "pixar",
+  "note": "inner UNet blocks on every other frame. Guess: a shallow pass costs 40 to 50 % of a full one, so about 20 ms less per frame on average; frame times alternate. Look for smearing on motion",
+  "deep_every": 2
+ },
+ {
+  "name": "deep_every2_control_every2",
+  "group": "unet",
+  "style": "pixar",
+  "note": "the pair that belongs together: shallow frames also reuse the ControlNet residuals. Guess 30 ms less per frame on average",
+  "deep_every": 2,
+  "control_every": 2
+ },
+ {
+  "name": "deep_every3_control_every3",
+  "group": "unet",
+  "style": "pixar",
+  "note": "further; expect visible lag on motion",
+  "deep_every": 3,
+  "control_every": 3
+ },
+ {
+  "name": "attn_down2_deep_every2_control_every2",
+  "group": "unet",
+  "style": "pixar",
+  "note": "both UNet options and reused residuals",
+  "attn_down": 2,
+  "deep_every": 2,
+  "control_every": 2
+ },
+ {
+  "name": "bank_256",
+  "group": "unet",
+  "style": "pixar",
+  "note": "the bank only at 16x16 and below (no banked tokens in the 32x32 layers): cheaper attention, weaker memory; watch flicker",
+  "bank_max_tokens": 256,
+  "bank_kv": true
+ },
+ {
+  "name": "base_hier",
+  "group": "hier",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "gen075_bilinear",
+  "group": "hier",
+  "style": "pixar",
+  "note": "384 px passes, bilinear to 512. Round 6: a 384 px stream was 115 ms against 152. Expect that speed and clearly lower sharp_rms",
+  "gen_scale": 0.75,
+  "upscale": "bilinear"
+ },
+ {
+  "name": "gen075_bicubic",
+  "group": "hier",
+  "style": "pixar",
+  "note": "a little crisper than bilinear, same cost",
+  "gen_scale": 0.75,
+  "upscale": "bicubic"
+ },
+ {
+  "name": "gen075_latent",
+  "group": "hier",
+  "style": "pixar",
+  "note": "enlarge the latent, decode at 512 (decode costs 18 ms, not 11). Expect decoder-drawn detail but some wobble",
+  "gen_scale": 0.75,
+  "upscale": "latent"
+ },
+ {
+  "name": "gen075_guided",
+  "group": "hier",
+  "style": "pixar",
+  "note": "bilinear plus the camera's fine detail where the picture follows the camera. Expect sharp_at_edges and edge_corr near base for 1 to 2 ms",
+  "gen_scale": 0.75,
+  "upscale": "guided"
+ },
+ {
+  "name": "gen075_guided_sharpen",
+  "group": "hier",
+  "style": "pixar",
+  "note": "the same with a mild unsharp mask",
+  "gen_scale": 0.75,
+  "upscale": "guided",
+  "sharpen": 0.4
+ },
+ {
+  "name": "gen0625_guided",
+  "group": "hier",
+  "style": "pixar",
+  "note": "320 px passes: SD 2.1 starts to lose composition below 384 px; look at faces and small objects",
+  "gen_scale": 0.625,
+  "upscale": "guided"
+ },
+ {
+  "name": "gen05_guided",
+  "group": "hier",
+  "style": "pixar",
+  "note": "256 px passes: expected to look wrong (far from what the model was trained on); here to show the limit",
+  "gen_scale": 0.5,
+  "upscale": "guided"
+ },
+ {
+  "name": "gen075_guided_depth",
+  "group": "hier",
+  "style": "pixar",
+  "note": "guide = the supplied depth map (only differs from gen075_guided when --depth-video is given)",
+  "gen_scale": 0.75,
+  "upscale": "guided",
+  "upscale_guide": "depth"
+ },
+ {
+  "name": "base_temporal",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "key_every2",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "every other frame is the previous painted one moved by optical flow (CPU, DIS). Guess: a warped frame costs 5 to 10 ms, so the mean frame time nearly halves. Look for ghost trails behind moving edges and for texture that swims",
+  "key_every": 2
+ },
+ {
+  "name": "key_every3",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "two warped frames per painted one",
+  "key_every": 3
+ },
+ {
+  "name": "key_every2_ultrafast",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "the cheapest flow preset",
+  "key_every": 2,
+  "flow": "ultrafast"
+ },
+ {
+  "name": "key_every2_noflow",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "no flow: in-between frames are the key frame's local colour fit on the new camera frame. Exact motion, soft texture; under 2 ms",
+  "key_every": 2,
+  "flow": "none"
+ },
+ {
+  "name": "base_roi",
+  "group": "roi",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "roi256",
+  "group": "roi",
+  "style": "pixar",
+  "note": "repaint a 256 px square when the change fits in it. On a clip where the camera or most of the picture moves expect roi_frames 0 and base speed",
+  "roi": 256
+ },
+ {
+  "name": "roi320",
+  "group": "roi",
+  "style": "pixar",
+  "note": "a 320 px square",
+  "roi": 320
+ },
+ {
+  "name": "roi256_fast",
+  "group": "roi",
+  "style": "pixar",
+  "note": "with the fast preset",
+  "roi": 256,
+  "preset": "fast"
+ },
+ {
+  "name": "base_soft",
+  "group": "soft",
+  "style": "pixar",
+  "note": "baseline: the depth map held at full strength"
+ },
+ {
+  "name": "control_scale_05",
+  "group": "soft",
+  "style": "pixar",
+  "note": "the old way to loosen: every residual at half strength",
+  "control_scale": 0.5
+ },
+ {
+  "name": "control_soft_03",
+  "group": "soft",
+  "style": "pixar",
+  "note": "map and start image blurred 5 px, fine residuals at half",
+  "control_soft": 0.3
+ },
+ {
+  "name": "control_soft_06",
+  "group": "soft",
+  "style": "pixar",
+  "note": "map and start image blurred 10 px, fine residuals at 0.16: outlines should start to be the model's, not the primitive's",
+  "control_soft": 0.6
+ },
+ {
+  "name": "control_soft_10",
+  "group": "soft",
+  "style": "pixar",
+  "note": "map and start image blurred 16 px, mid block only: layout only",
+  "control_soft": 1.0
+ },
+ {
+  "name": "control_blur_12",
+  "group": "soft",
+  "style": "pixar",
+  "note": "the map blurred alone (the start image keeps its hard outline: expected to help less than control_soft)",
+  "control_blur": 12.0
+ },
+ {
+  "name": "control_fine_01",
+  "group": "soft",
+  "style": "pixar",
+  "note": "diffusers' guess_mode weights alone (no blur)",
+  "control_fine": 0.1
+ },
+ {
+  "name": "control_mid",
+  "group": "soft",
+  "style": "pixar",
+  "note": "mid block only, sharp map",
+  "control_blocks": "mid"
+ },
+ {
+  "name": "control_coarse",
+  "group": "soft",
+  "style": "pixar",
+  "note": "mid block and the 16x16 and 8x8 residuals",
+  "control_blocks": "coarse"
+ },
+ {
+  "name": "control_soft_06_strength_10",
+  "group": "soft",
+  "style": "pixar",
+  "note": "soft control and full repaint (strength 1 ignores the camera's colours), for a stick figure that should become a person",
+  "control_soft": 0.6,
+  "strength": 1.0
+ },
+ {
+  "name": "control_soft_06_grow_8",
+  "group": "soft",
+  "style": "pixar",
+  "note": "the same with near things grown by 8 px first: thin limbs thicken before the blur",
+  "control_soft": 0.6,
+  "control_grow": 8.0
+ },
+ {
+  "name": "start_blur_12",
+  "group": "soft",
+  "style": "pixar",
+  "note": "only the start image blurred: shows how much of the stick outline came through the img2img start",
+  "start_blur": 12.0
+ },
+ {
+  "name": "no_control_start_blur_12",
+  "group": "soft",
+  "style": "pixar",
+  "note": "no ControlNet at all, layout from the blurred start image only (docs/CONTROL.md's home-made blur control): saves the ControlNet's 22 ms if it holds",
+  "control": "none",
+  "start_blur": 12.0
+ },
+ {
+  "name": "base_combo",
+  "group": "combo",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "fast_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "no visible cost expected; round 6: compile alone gave 8.2 fps on a T4",
+  "preset": "fast",
+  "compile": "default"
+ },
+ {
+  "name": "fast_gen075_guided",
+  "group": "combo",
+  "style": "pixar",
+  "note": "fast + 384 px passes with the guided upscaler",
+  "preset": "fast",
+  "gen_scale": 0.75,
+  "upscale": "guided"
+ },
+ {
+  "name": "fast_gen075_guided_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "the candidate for 'much faster, little cost'. Guess 12 to 14 fps on a T4",
+  "preset": "fast",
+  "gen_scale": 0.75,
+  "upscale": "guided",
+  "compile": "default"
+ },
+ {
+  "name": "fastest",
+  "group": "combo",
+  "style": "pixar",
+  "note": "faster + 384 px guided + deep_every 2 + attn_down 2. Guess 14 to 16 fps on a T4, 25 to 30 on an L4",
+  "preset": "fastest"
+ },
+ {
+  "name": "fastest_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "guess 16 to 19 fps on a T4, about 30 on an L4",
+  "preset": "fastest",
+  "compile": "default"
+ },
+ {
+  "name": "fastest_compile_overhead",
+  "group": "combo",
+  "style": "pixar",
+  "note": "CUDA graphs: the T4 run is bound by per-call overhead at small sizes, so this may give more than compile=default. Never run",
+  "preset": "fastest",
+  "compile": "reduce-overhead"
+ },
+ {
+  "name": "fastest_key2_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "and every other frame warped: twice the frames; guess 30 fps on a T4 with half of them warps",
+  "preset": "fastest",
+  "key_every": 2,
+  "compile": "default"
+ },
+ {
+  "name": "fast_tensorrt",
+  "group": "combo",
+  "style": "pixar",
+  "note": "NVIDIA's compiler through torch.compile (pip install torch-tensorrt first). Never run; falls back to plain PyTorch if it fails (compiled: false in the result)",
+  "preset": "fast",
+  "compile": "backend:torch_tensorrt"
+ }
+]

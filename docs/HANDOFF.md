@@ -3,6 +3,23 @@
 Updated 25 Dec 2026, about 2:40 am US Eastern, after round three. Read this first; `docs/index.html` is the public
 write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
 
+## Round seven in short (31 Dec, early morning ET)
+
+* **SD-Turbo speed, measured on a T4** (results/round7/): base 6.4 fps; preset `fast` 7.9 with the identical picture;
+  key frames with flow warp 11.2; paint at 384 px + guided upscale + compile 13.6; `fastest` + compile 21.5; with key
+  frames 26.2. The fast modes cost sharpness and some colour steadiness (docs/media/sd_speed2_combo.jpg). The round-six
+  softness was `control_half`; it is out of the presets. Options: `--sd-preset`, `--sd-opt FIELD=VALUE`; docs/SD_SPEED.md.
+* **Softer control**: `control_soft`, `control_blur`, `control_blocks`, `start_blur` (docs/CONTROL.md has the research).
+  Measured to loosen edge following; not yet judged by eye; no slider in the page yet (send {"type":"mod","control_soft":x}).
+* **Scene agent**: edits as short lines applied as they stream: 0.39 s per request and first change after 135 ms with
+  the real Nemotron E2B alone on a T4 (whole scene: 1.9 s there, 4 to 6 s earlier next to SD on an L4). Ollama,
+  llama-server and n-gram drafting all gave 86 tokens/s: the engine is not the lever. `cloud/llm_up.sh`, docs/LLM_FAST.md.
+* **Nano**: new opt-in options (regenerate only changed tokens, small canvas + upscale, fewer history keys, FP8 via
+  torchao); docs/NANO_SPEED.md. **Still nothing timed**: no A100 or L4 could be allocated all night. Sweeps:
+  bench/sweeps/transfer_speed_short.json and transfer_speed2_short.json.
+* **Research notes**: docs/IPAD.md (the studio is now installable as a home-screen app; a real on-device server needs a
+  native app), docs/DISTRIBUTED.md (exo/Petals buy memory, not speed, for models that fit), docs/CONTROL.md.
+
 ## Round six in short (31 Dec)
 
 * **Mac setup** rewritten (`mac/env.zsh`): Python 3.11 to 3.13 only, half-made `.venv` rebuilt. New launchers

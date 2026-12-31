@@ -555,7 +555,32 @@ export function startKit(port, { width = 640, height = 384, mode = 'sbs', antial
     },
     group(...kids) { const saved = S.scope; S.scope = null; const g = group(); S.scope = saved; if (saved) saved.push(g); for (const k of kids.flat()) if (k && k.isObject3D) { if (saved) { const i = saved.indexOf(k); if (i >= 0) saved.splice(i, 1); } g.add(k); } return g; },
     add(o) { if (o && o.isObject3D) { S.scene.add(o); if (S.scope) S.scope.push(o); } return o; },
-    ...COMP,
+    /* each composite remembers what it is ("tree"), so K.find can pick it out later */
+    ...Object.fromEntries(Object.entries(COMP).map(([k, f]) => [k, (...a) => { const o = f(...a); if (o && o.userData && !o.userData.made) o.userData.made = k; return o; }])),
+    /* Things by name, for edit lines that are added after the scene was written (scene_agent.js, "edits"):
+       K.find('tree.2') is the second tree the code made, K.find('trees') all of them, K.find('all') everything, and a
+       name given with {name: 'cabin'} is found as 'cabin'. Only what stands in the scene itself is counted, in the
+       order it was made. Nothing by that name gives an empty list and a note, never an error. */
+    find(name) {
+      const w = String(name ?? '').trim().toLowerCase();
+      const top = S.scene.children.filter(o => (o.isMesh || o.isGroup) && !o.userData.ground && !o.userData.blank && !o.userData.removed && o !== S.score && o !== S.ground);
+      const named = top.filter(o => o.name && o.name.toLowerCase() === w); if (named.length) return named.length === 1 ? named[0] : many(named);
+      if (w === 'all' || w === 'everything') return many(top);
+      const m = /^(.*?[a-z])[.#_ -]?(\d+)$/.exec(w), word = m ? m[1] : w, n = m ? Number(m[2]) : 0;
+      const kindOf = o => String(o.userData.made || o.userData.kind || '').toLowerCase();
+      let hits = [];
+      for (const k of [word, word.replace(/s$/, ''), word.replace(/es$/, ''), ALIAS[word], ALIAS[word.replace(/s$/, '')]]) { if (!k) continue; hits = top.filter(o => kindOf(o) === k); if (hits.length) break; }
+      if (n) hits = hits[n - 1] ? [hits[n - 1]] : [];
+      if (!hits.length) { note(`K.find: there is no "${w.slice(0, 30)}" in the scene`); return many([]); }
+      return n ? hits[0] : many(hits);
+    },
+    /* Where something is, as [x, y, z]: an object, a list (its middle), or a name for K.find. */
+    where(x) {
+      const o = typeof x === 'string' ? K.find(x) : x, list = Array.isArray(o) ? o.filter(v => v && v.isObject3D) : o && o.isObject3D ? [o] : [];
+      if (!list.length) return Array.isArray(x) && x.length && x.every(v => typeof v === 'number') ? pos3(x) : [0, 0, 0];
+      const c = [0, 0, 0]; for (const v of list) { c[0] += v.position.x / list.length; c[1] += v.position.y / list.length; c[2] += v.position.z / list.length; }
+      return c;
+    },
 
     sky(c) { if (c !== undefined) { S.sky.setHex(colour(c, 0x9ec7e8)); relight(); } return api; },
     ground(...a) {
@@ -704,6 +729,7 @@ export function startKit(port, { width = 640, height = 384, mode = 'sbs', antial
       const o = a.find(x => x && typeof x === 'object' && !Array.isArray(x) && !x.isObject3D) || {};
       try { out = f(...(a.length ? a : [{}])); } finally { S.scope = saved; }
       if (Array.isArray(out)) out = K.group(out); else if (!out || !out.isObject3D) out = mine.length === 1 ? mine[0] : mine.length ? K.group(mine) : BLANK();
+      if (out.userData && !out.userData.made) out.userData.made = name;      // for K.find('fish')
       if (saved && !saved.includes(out) && out.parent === S.scene) saved.push(out);
       /* at, size and rot work on every part, also when its own code does not read them */
       if ((o.at ?? o.pos ?? o.position) != null && out.position.lengthSq() === 0) out.position.set(...pos3(o.at ?? o.pos ?? o.position));

@@ -7,7 +7,11 @@ run with the real weights.
 Of the PyTorch engine's speed options this twin takes the ones that remove work: `steps` / `sigmas` (fewer denoise
 passes), smaller `width` / `height`, and not replaying a pair the window drops at once. It ignores merge_control,
 merge_replay, pad_context, pad_text and attn_fold: those save launch overhead and compile shapes on CUDA, not
-token-passes, and on a Mac the time is arithmetic (MLX already folds the query heads and builds its graph lazily)."""
+token-passes, and on a Mac the time is arithmetic (MLX already folds the query heads and builds its graph lazily).
+
+The second-round options of the PyTorch engine (hist_stride, hist_pool, hist_control_keep, reuse_static, out_width,
+the torchao `quant`) are NOT in this twin. They change the picture, so it refuses them rather than ignore them.
+(This engine's own `quant=` argument, MLX 8- and 4-bit weights, is a different thing and still works.)"""
 from __future__ import annotations
 
 import time
@@ -85,6 +89,10 @@ class TransferStreamMLX(CosmosStreamMLX):
     def generate_latent(self, c_lat: np.ndarray, tm: Timings | None = None, noises: list | None = None) -> np.ndarray:
         cfg, tm = self.cfg, tm or Timings()
         assert self._text is not None, "call set_prompt() first"
+        bad = [k for k, off in (("hist_stride", 1), ("hist_pool", 0), ("hist_control_keep", None), ("reuse_static", False),
+                                ("out_width", 0), ("out_height", 0), ("quant", "")) if getattr(cfg, k, off) != off]
+        if bad:
+            raise NotImplementedError(f"the MLX Nano engine does not have {', '.join(bad)}; use the PyTorch engine or leave them off")
         L, t = self._text[2], self.n_latents
         pos = self._positions([t], L)
         N = self.tokens_per_frame

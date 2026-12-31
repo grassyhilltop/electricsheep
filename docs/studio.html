@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Electric Sheep Studio</title>
 <link rel="stylesheet" href="site.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0e1013">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body class="studio">
 <header class="bar">
@@ -94,7 +98,8 @@
       <div class="row"><input id="agName" type="text" maxlength="40" placeholder="name to save under" aria-label="Name to save the scene under" autocomplete="off">
         <button id="agSave" type="button">Save</button><button id="agDelete" type="button" disabled>Delete</button><button id="agUndo" type="button" disabled>Undo</button></div>
       <label>What should change <textarea id="agText" rows="2" maxlength="600" placeholder="make this a beach at sunset"></textarea></label>
-      <label>Answer as <select id="agMode"><option value="auto">Auto: code when the request is about movement, rules or a game</option><option value="json">A description (JSON)</option><option value="code">Code</option></select></label>
+      <label>Answer as <select id="agMode"><option value="auto">Auto: short edits for a change, a whole scene for a new one, code for movement or a game</option><option value="edits">Edits: a few short lines that change this scene</option><option value="json">A whole description (JSON)</option><option value="code">Whole code</option></select></label>
+      <label class="line"><input id="agStream" type="checkbox" checked> Show each change as soon as the model has written it</label>
       <div class="row"><button id="agSend" type="button" class="primary">Send</button>
         <button id="agTalk" type="button" aria-pressed="false" title="Your browser turns speech into text and may use an online service for it.">Talk</button>
         <span class="hint" id="agKey">or hold <kbd>B</kbd> and talk</span></div>
@@ -102,10 +107,18 @@
       <label class="line"><input id="agCaption" type="checkbox" checked> The scene's caption becomes the Scene text under Look</label>
       <details id="agModelBox">
         <summary>Language model</summary>
+        <label>Where it runs <select id="agWhere">
+          <option value="server">On the model server, beside the picture model</option>
+          <option value="ollama">On this computer: Ollama (the picture still comes from the model server)</option>
+          <option value="llamacpp">On this computer: llama-server</option>
+          <option value="other">At another address</option>
+          <option value="demo">Nowhere: the demo, a few keywords and no model</option></select></label>
+        <p class="hint" id="agWhereHint"></p>
         <label>Address <input id="agUrl" type="text" placeholder="http://127.0.0.1:11434/v1 or demo" autocomplete="off" spellcheck="false"></label>
         <label>Model <input id="agModel" type="text" placeholder="nemotron-3.5-bolt:e2b" autocomplete="off" spellcheck="false"></label>
         <label>Key <input id="agKeyIn" type="password" placeholder="only if the address needs one" autocomplete="off"></label>
         <label>Longest answer, in tokens <input id="agMax" type="number" min="200" max="8000" step="100" value="2000"></label>
+        <label class="line"><input id="agGrammar" type="checkbox"> Hold edit answers to a grammar (llama-server only; not measured, may slow the answer)</label>
         <p class="hint" id="agModelHint"></p>
         <p class="hint" id="agModelHelp"></p>
       </details>
@@ -118,7 +131,7 @@
         <summary>The model's last answer</summary>
         <pre id="agRaw">Nothing yet.</pre>
       </details>
-      <p class="hint">Keys <kbd>1</kbd> to <kbd>9</kbd> pick a bookmark. Saying "go to beach", "bookmark two", "next" or "undo" needs no model. Tested with a stand-in model only, not with a real one.</p>
+      <p class="hint">Keys <kbd>1</kbd> to <kbd>9</kbd> pick a bookmark. Saying "go to beach", "bookmark two", "next" or "undo" needs no model. Undo takes back a whole request, also one that changed the scene in several steps. Tested with a stand-in model only, not with a real one.</p>
     </fieldset>
 
     <fieldset>
@@ -1227,7 +1240,7 @@ function agentInit() {
     AG.ready = Promise.all([ensureWorld(), import('./world.js'), import('./scene_agent.js'), import('./scenes.js'), import('./scene_code_examples.js')]).then(([w, wm, am, sm, cm]) => {
       AG.mod = am; AG.specs = { ...sm.BUILTIN_SPECS, ...cm.BUILTIN_CODE }; AG.order = [...sm.BUILTIN_ORDER, ...cm.BUILTIN_CODE_ORDER]; AG.normalize = wm.normalizeSpec;
       AG.lib = am.createLibrary({ load: () => agStore.get('esheep_parts', {}), save: v => agStore.set('esheep_parts', v), starter: cm.STARTER_PARTS });
-      AG.agent = am.createAgent({ normalize: wm.normalizeSpec, builtins: sm.BUILTIN_SPECS, run: (code, o) => w.setCode(code, o), library: AG.lib });
+      AG.agent = am.createAgent({ normalize: wm.normalizeSpec, builtins: sm.BUILTIN_SPECS, run: (code, o) => w.setCode(code, o), library: AG.lib, show: spec => { if (AG.live) AG.live(spec); } });
       w.attachInput($('cin')); w.onCode = ev => agentSay((ev.type === 'say' ? 'The scene says: ' : '') + ev.text, true, ev.type !== 'say');
       const saved = agStore.get('esheep_scenes', {}); AG.saved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
       agentBooks(); agentPaint();
@@ -1352,8 +1365,22 @@ function agentTarget() {
   if (S.connected && S.info && S.info.llm && S.target) return { base: S.target.server + '/llm/v1', model: S.info.llm.model || $('agModel').value.trim(), key: S.target.token, most: S.info.llm.max_tokens };   // the token goes in a header
   return { error: 'There is no language model yet. Under "Language model", type an address, or the word demo to try without one.' };
 }
+/* Where the language model runs, as one choice. It only fills the address field: "on the model server" is an empty
+   field, "on this computer" is the usual local address. A model on this computer leaves the model server's GPU to the
+   picture: on a shared L4 the same model wrote 50 tokens a second beside SD-Turbo and 110 alone. */
+const AG_WHERE = { ollama: 'http://127.0.0.1:11434/v1', llamacpp: 'http://127.0.0.1:8080/v1', demo: 'demo', server: '' };
+function agentWhere() {
+  const v = $('agUrl').value.trim().toLowerCase().replace(/\/+$/, '');
+  return !v ? 'server' : v === 'demo' ? 'demo' : /^https?:\/\/(127\.0\.0\.1|localhost):11434(\/v1)?$/.test(v) ? 'ollama' : /^https?:\/\/(127\.0\.0\.1|localhost):8080(\/v1)?$/.test(v) ? 'llamacpp' : 'other';
+}
 function agentPaint() {
   const typed = $('agUrl').value.trim(), llm = S.connected && S.info && S.info.llm;
+  const where = agentWhere(), origin = location.origin === 'null' ? '*' : location.origin;
+  if (document.activeElement !== $('agWhere')) $('agWhere').value = where;
+  $('agWhereHint').textContent = where === 'ollama' ? `Start Ollama on this computer so that this page may use it: OLLAMA_ORIGINS=${origin} OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=8192 ollama serve, then ollama pull nemotron-3.5-bolt:e2b. Or double-click mac/LLM-Server.command.`
+    : where === 'llamacpp' ? 'Start llama-server on this computer on port 8080 with one slot (-np 1). It answers pages from any origin. On a Mac: LLM_ENGINE=llamacpp mac/LLM-Server.command.'
+    : where === 'server' ? 'The model server answers for the language model too (started with --llm-url or --llm-model). Simplest, but on one GPU the two models share it and both slow down while an answer is written.'
+    : where === 'demo' ? '' : 'Any address that speaks OpenAI\'s chat completions.';
   $('agModelHint').textContent = typed.toLowerCase() === 'demo' ? 'Demo: no model. It answers from a few words: ' + (AG.mod ? AG.mod.DEMO_WORDS + '. As code: ' + AG.mod.DEMO_CODE_WORDS : 'city, beach, forest…') + '.'
     : typed ? 'Requests go straight from this page to that address.'
     : llm ? `Using the model server's language model: ${llm.model || 'unnamed'}${llm.kind === 'local' ? ', which the server runs itself' : ''}${llm.state === 'loading' ? '. It is still loading' : llm.state === 'error' ? '. It did not load: see the server\'s output' : ''}. Type an address to use another.`
@@ -1378,28 +1405,57 @@ async function agentRequest(said, heard) {
   const to = agentTarget();
   if (to.error) { agentSay(`${head} · ${to.error}`, true, true); $('agModelBox').open = true; return; }
   const my = ++AG.turn, t0 = performance.now(), max = Math.min(Math.round(clampTo(Number($('agMax').value) || 2000, 200, 8000)), to.most > 0 ? to.most : 8000);
-  clearInterval(AG.tick);
-  const ticking = () => agentSay(`${head} · thinking… ${Math.round((performance.now() - t0) / 1000)} s`, true);
-  ticking(); AG.tick = setInterval(ticking, 500);
+  agentSay(`${head} · thinking…`, true);
   try {
-    const was = agentSnap();
-    const r = await AG.agent.ask({ text, spec: S.world.spec, code: $('sceneSel').value === 'custom' ? S.world.code : '', mode: $('agMode').value, base: to.base, model: to.model, key: to.key, maxTokens: max, serverCap: to.most > 0 && max === to.most });
+    const was = agentSnap(), custom = $('sceneSel').value === 'custom';
+    /* While an answer is being written. Edits: each line changes the scene at once; the first one puts the scene from
+       before the request on the undo list, so Undo takes back the whole request whatever happens after. A whole
+       description: its sky, ground and camera show as soon as they are written, on the scene that is there; the scene
+       from before goes on the undo list at that moment too, so Undo, a new request or a bookmark can get it back
+       when the answer is stopped half way. */
+    let steps = 0, partial = false, progress = '', firstMs = 0;
+    const first = () => { if (!steps++) { if (!partial) agentPushUndo(was); AG.cur = ''; AG.applied = true; $('sceneSel').value = 'custom'; agentBooks(); } };
+    AG.live = spec => { if (my !== AG.turn) return; const cap = S.world.spec.caption; S.world.setSpec(spec); if (spec.caption && spec.caption !== cap) agentCaption(spec.caption); };
+    const onApply = i => { if (my !== AG.turn) return; first(); firstMs = firstMs || i.ms; progress = ` · ${i.n} change${i.n > 1 ? 's' : ''} so far, the first after ${(firstMs / 1000).toFixed(1)} s`; };
+    const onProgress = p => { if (my === AG.turn) AG.tokens = p.tokens; };
+    const onPartial = f => { if (my !== AG.turn || !custom || S.world.code) return; if (!partial && !steps) agentPushUndo(was); partial = true; S.world.setSpec({ ...S.world.spec, ...f, camera: { ...S.world.spec.camera, ...(f.camera || {}) }, ground: { ...S.world.spec.ground, ...(f.ground || {}) } }); };
+    AG.tokens = 0;
+    clearInterval(AG.tick);
+    const writing = () => agentSay(`${head} · ${AG.tokens ? 'writing… ' + AG.tokens + ' tokens' : 'thinking…'} ${Math.round((performance.now() - t0) / 1000)} s${progress}`, true);
+    AG.tick = setInterval(writing, 250);
+    let r;
+    try {
+      r = await AG.agent.ask({ text, spec: S.world.spec, code: custom ? S.world.code : '', mode: $('agMode').value, base: to.base, model: to.model, key: to.key, maxTokens: max, serverCap: to.most > 0 && max === to.most,
+        stream: $('agStream').checked, grammar: $('agGrammar').checked, onApply, onProgress, onPartial });
+    } catch (e) {
+      if (my === AG.turn && partial && !steps && e.name !== 'AbortError') { S.world.setSpec(was.spec); if (AG.undo[AG.undo.length - 1] === was) AG.undo.pop(); }      // the early sky and ground of an answer that failed are taken back, and with them the undo entry
+      if (steps) { e.steps = steps; if (my === AG.turn || e.name === 'AbortError') agentBooks(); }
+      throw e;
+    }
     if (my !== AG.turn) return;                     // a newer request took over
     clearInterval(AG.tick); $('agRaw').textContent = r.raw || 'Nothing.';
+    if (r.kind === 'edits') {                       // already showing: each line was applied when it came
+      const st = r.stats;
+      if (r.on === 'code') agentCodeShown(r.caption || S.world.codeInfo.caption, ''); else { agentBooks(); if (r.caption) agentCaption(r.caption); }
+      const skipped = r.skipped.length ? ` · ${r.skipped.length} line${r.skipped.length > 1 ? 's' : ''} not used: ` + r.skipped.slice(0, 2).map(x => `"${x.line.slice(0, 40)}" (${x.why})`).join('; ') : '';
+      agentSay(`${head} · ${r.applied.length} change${r.applied.length > 1 ? 's' : ''} in ${st.seconds.toFixed(1)} s, the first after ${(st.first_ms / 1000).toFixed(1)} s` + (st.output_tokens ? ` · ${st.output_tokens} tokens` + (st.tokens_per_s ? `, ${st.tokens_per_s.toFixed(0)} a second` : '') : '') +
+        (r.broke ? ` · then the answer broke off: ${r.broke}` : '') + skipped + [...new Set(r.notes)].map(n => ' · ' + n).join(''), true, !!r.broke);
+      return;
+    }
     if (r.kind === 'code') {                        // already showing: running it in the sandbox is how it was checked
-      agentPushUndo(was); agentCodeShown(r.caption, '');
+      if (!partial) agentPushUndo(was); agentCodeShown(r.caption, '');
       agentSay(`${head} · done in ${r.stats.seconds.toFixed(1)} s` + (r.stats.output_tokens ? ` · ${r.stats.output_tokens} tokens` : '') + (r.stats.tries > 1 ? ' · on the second try' : '') + ` · code, ${r.info.shapes} shapes` + (r.keys ? ' · uses the arrow keys' : '') + r.notes.map(n => ' · ' + n).join(''), true);
       return;
     }
-    const b = agentApply(r.spec), st = r.stats;
-    agentSay(`${head} · done in ${st.seconds.toFixed(1)} s` + (st.output_tokens ? ` · ${st.output_tokens} tokens, ${st.tokens_per_s.toFixed(0)} a second` : '') + (st.tries > 1 ? ' · on the second try' : '') +
+    const b = agentApply(r.spec, '', !partial), st = r.stats;
+    agentSay(`${head} · done in ${st.seconds.toFixed(1)} s` + (st.first_ms != null && st.first_ms < st.seconds * 900 ? `, the first change after ${(st.first_ms / 1000).toFixed(1)} s` : '') + (st.output_tokens ? ` · ${st.output_tokens} tokens, ${st.tokens_per_s.toFixed(0)} a second` : '') + (st.tries > 1 ? ' · on the second try' : '') +
       ` · ${b.entries} objects, ${b.meshes} shapes` + [...new Set([...r.notes, ...b.notes])].map(n => ' · ' + n).join(''), true);
   } catch (e) {
     if (my !== AG.turn) return;
     clearInterval(AG.tick);
     if (e.name === 'AbortError') { agentSay(''); return; }
     if (e.raw) $('agRaw').textContent = e.raw;
-    agentSay(`${head} · ${e.message}${e.net && to.base.includes('11434') ? ` For Ollama, start it with OLLAMA_ORIGINS=${location.origin === 'null' ? '*' : location.origin}.` : ''} The scene was kept.`, true, true);
+    agentSay(`${head} · ${e.message}${e.net && to.base.includes('11434') ? ` For Ollama, start it with OLLAMA_ORIGINS=${location.origin === 'null' ? '*' : location.origin}.` : ''} ${e.steps ? `The ${e.steps} change${e.steps > 1 ? 's' : ''} made before that stay; Undo takes them back.` : 'The scene was kept.'}`, true, true);
   }
 }
 function agentHeard(said) { agentRequest(said.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, ''), true); }       // Chrome adds a full stop
@@ -1417,8 +1473,11 @@ $('agExport').onclick = agentExport; $('agImport').onclick = agentImport;
   $('agUrl').value = typeof f.url === 'string' ? f.url : ''; $('agModel').value = typeof f.model === 'string' ? f.model : '';
   if (Number(f.max) >= 200) $('agMax').value = f.max; if (f.caption === false) $('agCaption').checked = false;
   try { $('agKeyIn').value = sessionStorage.getItem('esheep_agent_key') || ''; } catch (e) {}
-  const keep = () => { agStore.set('esheep_agent', { url: $('agUrl').value.trim(), model: $('agModel').value.trim(), max: Number($('agMax').value), caption: $('agCaption').checked }); agentPaint(); };
-  ['agUrl', 'agModel', 'agMax', 'agCaption'].forEach(id => $(id).addEventListener('change', keep)); $('agUrl').addEventListener('input', agentPaint);
+  if (f.stream === false) $('agStream').checked = false; if (f.grammar === true) $('agGrammar').checked = true;
+  if (['auto', 'edits', 'json', 'code'].includes(f.mode)) $('agMode').value = f.mode;
+  const keep = () => { agStore.set('esheep_agent', { url: $('agUrl').value.trim(), model: $('agModel').value.trim(), max: Number($('agMax').value), caption: $('agCaption').checked, stream: $('agStream').checked, grammar: $('agGrammar').checked, mode: $('agMode').value }); agentPaint(); };
+  ['agUrl', 'agModel', 'agMax', 'agCaption', 'agStream', 'agGrammar', 'agMode'].forEach(id => $(id).addEventListener('change', keep)); $('agUrl').addEventListener('input', agentPaint);
+  $('agWhere').addEventListener('change', () => { const w = $('agWhere').value; if (w !== 'other') $('agUrl').value = AG_WHERE[w]; else if (agentWhere() !== 'other') { $('agUrl').value = ''; $('agUrl').focus(); } keep(); });
   $('agKeyIn').addEventListener('change', () => { try { const k = $('agKeyIn').value.trim(); if (k) sessionStorage.setItem('esheep_agent_key', k); else sessionStorage.removeItem('esheep_agent_key'); } catch (e) {} });
   $('agModelHelp').textContent = `Any address that speaks OpenAI's chat completions works: Ollama, llama.cpp, LM Studio, NVIDIA NIM. For Ollama on this computer it is http://127.0.0.1:11434/v1, ` +
     `and Ollama has to allow this page: start it with OLLAMA_ORIGINS=${location.origin === 'null' ? '*' : location.origin}. A big scene needs a context of 8192 tokens; Ollama often runs with 4096 (set OLLAMA_CONTEXT_LENGTH=8192 when you start it). A key is only sent to the address above, in a header.`;
@@ -1456,5 +1515,6 @@ listCameras();
   if (saved.server || SERVED) setTimeout(() => connect(), 50);
 })();
 </script>
+<script>if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

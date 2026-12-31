@@ -1,0 +1,15 @@
+{
+ "engine": "ollama",
+ "url": "http://127.0.0.1:11434",
+ "api": "ollama",
+ "model": "nemotron-3.5-bolt:e2b",
+ "gpu": "Tesla T4",
+ "draft": "ollama's own choice",
+ "draft_note": "Ollama decides by the tag: the E4B tag turns its DFlash drafter on, the E2B tag has none",
+ "flags": "OLLAMA_KEEP_ALIVE=-1 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_FLASH_ATTENTION=1 OLLAMA_CONTEXT_LENGTH=8192",
+ "output_tokens": 200,
+ "output_ms": 2321.3,
+ "tokens_per_s": 86.2,
+ "prompt_tokens": 25,
+ "prompt_ms": 49.1
+}

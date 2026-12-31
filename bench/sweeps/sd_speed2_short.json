@@ -1,0 +1,157 @@
+[
+ {
+  "name": "base",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "baseline: 6.6 fps on a T4, 12 on an L4 (round 6)"
+ },
+ {
+  "name": "bank_kv_pool2",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "suspect 2 for softness: banked values are 2x2 averages. Expect sharp_rms down, follow unchanged, the largest saving of the old preset",
+  "bank_kv": true,
+  "bank_pool": 2
+ },
+ {
+  "name": "bank_kv_pool2_pick",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "the same saving with real tokens instead of averages; expect sharp_rms back near base",
+  "bank_kv": true,
+  "bank_pool": 2,
+  "bank_pick": true
+ },
+ {
+  "name": "depth_266",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "suspect 3: a smaller depth input. Expect a small loss in edge_corr, about 4 ms saved",
+  "depth_size": 266
+ },
+ {
+  "name": "control_half",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "suspect 1, after the fix (averaged clean latent, aligned). Round 6, before the fix: follow 0.83 -> 0.75 for 4 ms. Expect it still below base: the ControlNet sees a 256 px picture",
+  "control_half": true
+ },
+ {
+  "name": "fast",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "new fast = channels_last + bank_kv + skip_similar: expect base's sharp, follow and edge numbers exactly (psnr_vs_first above 40 dB) and a modest gain",
+  "preset": "fast"
+ },
+ {
+  "name": "faster",
+  "group": "attrib",
+  "style": "pixar",
+  "note": "new faster = fast + bank_pool 2 + depth 266 + control_every 2: no control_half; expect follow near base (round 6 control_every2 kept 0.826)",
+  "preset": "faster"
+ },
+ {
+  "name": "base_unet",
+  "group": "unet",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "attn_down2",
+  "group": "unet",
+  "style": "pixar",
+  "note": "ToDo on the five 64x64 self-attention layers: a quarter of the keys. Guess 8 to 15 ms of the 87 ms UNet at 512 px; look for loss of fine texture",
+  "attn_down": 2
+ },
+ {
+  "name": "deep_every2_control_every2",
+  "group": "unet",
+  "style": "pixar",
+  "note": "the pair that belongs together: shallow frames also reuse the ControlNet residuals. Guess 30 ms less per frame on average",
+  "deep_every": 2,
+  "control_every": 2
+ },
+ {
+  "name": "base_hier",
+  "group": "hier",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "gen075_bilinear",
+  "group": "hier",
+  "style": "pixar",
+  "note": "384 px passes, bilinear to 512. Round 6: a 384 px stream was 115 ms against 152. Expect that speed and clearly lower sharp_rms",
+  "gen_scale": 0.75,
+  "upscale": "bilinear"
+ },
+ {
+  "name": "gen075_guided",
+  "group": "hier",
+  "style": "pixar",
+  "note": "bilinear plus the camera's fine detail where the picture follows the camera. Expect sharp_at_edges and edge_corr near base for 1 to 2 ms",
+  "gen_scale": 0.75,
+  "upscale": "guided"
+ },
+ {
+  "name": "gen0625_guided",
+  "group": "hier",
+  "style": "pixar",
+  "note": "320 px passes: SD 2.1 starts to lose composition below 384 px; look at faces and small objects",
+  "gen_scale": 0.625,
+  "upscale": "guided"
+ },
+ {
+  "name": "base_temporal",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "key_every2",
+  "group": "temporal",
+  "style": "pixar",
+  "note": "every other frame is the previous painted one moved by optical flow (CPU, DIS). Guess: a warped frame costs 5 to 10 ms, so the mean frame time nearly halves. Look for ghost trails behind moving edges and for texture that swims",
+  "key_every": 2
+ },
+ {
+  "name": "base_combo",
+  "group": "combo",
+  "style": "pixar",
+  "note": "baseline"
+ },
+ {
+  "name": "fast_gen075_guided_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "the candidate for 'much faster, little cost'. Guess 12 to 14 fps on a T4",
+  "preset": "fast",
+  "gen_scale": 0.75,
+  "upscale": "guided",
+  "compile": "default"
+ },
+ {
+  "name": "fastest",
+  "group": "combo",
+  "style": "pixar",
+  "note": "faster + 384 px guided + deep_every 2 + attn_down 2. Guess 14 to 16 fps on a T4, 25 to 30 on an L4",
+  "preset": "fastest"
+ },
+ {
+  "name": "fastest_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "guess 16 to 19 fps on a T4, about 30 on an L4",
+  "preset": "fastest",
+  "compile": "default"
+ },
+ {
+  "name": "fastest_key2_compile",
+  "group": "combo",
+  "style": "pixar",
+  "note": "and every other frame warped: twice the frames; guess 30 fps on a T4 with half of them warps",
+  "preset": "fastest",
+  "key_every": 2,
+  "compile": "default"
+ }
+]

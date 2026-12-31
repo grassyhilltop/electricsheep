@@ -1,0 +1,34 @@
+{
+ "gpu": "Colab T4, 31 Dec 2026",
+ "sd_turbo_512_fps": {
+  "base": 6.4,
+  "fast (same picture)": 7.9,
+  "key_every2 (paint every other frame, warp between)": 11.2,
+  "gen 384 px + guided upscale + compile": 13.6,
+  "fastest": 16.6,
+  "fastest + compile": 21.5,
+  "fastest + key frames + compile": 26.2
+ },
+ "picture": "fast is identical to base. The gen-small modes are a different, still good picture; 'fastest' is softer (sharpness ratio 0.67 against 0.80) and hair colour changed between frames in the test clip. See docs/media/sd_speed2_combo.jpg (camera, base, then the four fast modes).",
+ "softness_cause_confirmed": "control_half: edge correlation with the camera 0.22 against 0.35 for base; removed from the presets",
+ "soft_control": "control_soft lowers how closely the picture follows the scene's edges: edge correlation 0.32 (off), 0.14 (0.3), 0.03 (0.6); sheets not yet judged by eye",
+ "language_model_alone_on_t4": {
+  "ollama_tokens_per_s": 86.2,
+  "llama_server_tokens_per_s": 86.5,
+  "llama_server_ngram_draft": 86.0,
+  "scene_edit_as_streamed_edit_lines": {
+   "median_total_s": 0.39,
+   "first_change_ms": 135,
+   "output_tokens": 31,
+   "lines_applied": 26,
+   "lines_skipped": 0,
+   "requests": 10
+  },
+  "whole_scene_json": {
+   "median_total_s": 1.93,
+   "output_tokens": 596,
+   "note": "with n-gram drafting on; earlier, next to SD-Turbo on an L4 through Ollama, a whole scene took 4 to 6 s"
+  }
+ },
+ "not_run": "Nano sweeps (no A100 or L4 available); the language model next to SD-Turbo; L4 numbers for SD-Turbo"
+}

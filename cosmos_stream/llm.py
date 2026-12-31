@@ -3,7 +3,13 @@
 The page sends an OpenAI chat-completions request and gets one back:
 
     GET  /llm/v1/models
-    POST /llm/v1/chat/completions   {"model", "messages", "temperature", "max_tokens", "stream": false}
+    POST /llm/v1/chat/completions   {"model", "messages", "temperature", "max_tokens", "stream": false | true}
+
+With "stream": true the answer comes as server-sent events in the OpenAI shape ("data: {chunk}" lines, then
+"data: [DONE]"), each piece passed on the moment the model server sends it: nothing is held back, so the page can
+apply the first line of an answer while the rest is still being written. The last chunk before [DONE] carries "usage"
+and "timing". An error before the first piece is an ordinary JSON error with its HTTP status; an error after it is one
+more event, {"error": {...}}, and the stream ends.
 
 Two ways to answer it:
 
@@ -16,8 +22,14 @@ Two ways to answer it:
 Rules the door keeps, the same as the WebSocket: the Origin allow-list, and the server's token (sent as
 "Authorization: Bearer <token>", compared in constant time; a server without a token, as on a Mac, needs no header).
 The request body is at most 64 KB, one request runs at a time (a second one gets HTTP 429), a request ends after 120 s
-or when the page drops it, a local model that is still loading answers HTTP 503 "loading" at once, and only these fields are passed on: model, messages, temperature, max_tokens, top_p, stop, response_format; stream is
-always false. Neither the token nor the upstream key is ever printed.
+or when the page drops it (a streamed answer too: the upstream request is closed, which stops the model), a local
+model that is still loading answers HTTP 503 "loading" at once, and only these fields are passed on: model, messages,
+temperature, max_tokens, top_p, stop, response_format, stream; top_k and grammar only to servers known to take them
+(Ollama: top_k; llama-server: both). Neither the token nor the upstream key is ever printed.
+
+For llama.cpp's llama-server (found by its /props, or --llm-api llamacpp) every request also says cache_prompt: true
+and id_slot (--llm-slot, 0 by default), so the unchanging start of the prompt is read once and then reused, and
+thinking is switched off through chat_template_kwargs. See docs/LLM_FAST.md.
 
 Errors come back as JSON in the OpenAI shape, {"error": {"message": "<plain words>", "code": "<short word>"}}.
 
@@ -58,10 +70,15 @@ DEFAULTS = {
     "load_retry": 60.0,         # local model: seconds after a failed load before another request may start a new one
     "keep_alive": -1,           # Ollama only: keep the model loaded
     "timeout": 120.0,
+    "slot": 0,                  # llama-server only: the slot every request goes to, so its prompt cache stays ours
+    "fake_rate": 50.0,          # --llm-model fake: pieces of text a second when it streams (about what an L4 gave beside SD-Turbo)
 }
 BODY_LIMIT = 64 * 1024
 ANSWER_LIMIT = 2 * 2**20        # what we are willing to read back from the upstream
 FORWARD = ("model", "messages", "temperature", "max_tokens", "top_p", "stop", "response_format")
+GRAMMAR_LIMIT = 4096            # a GBNF grammar from the page (llama-server only)
+SSE_HEADERS = {"Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
+THINK_STARTS = ("<think>", "<thinking>", "<|channel>")
 ROLES = ("system", "user", "assistant")
 
 # Text a model may wrap its private reasoning in. It is cut out of the answer.
@@ -88,6 +105,42 @@ def strip_think(text: str) -> str:
     if re.search(r"</think>|</thinking>|<channel\|>", text, re.I):
         text = THINK_OPEN.sub("", text, count=1)
     return text.strip()
+
+
+class ThinkFilter:
+    """strip_think for text that arrives in pieces. feed() returns the new text that is safe to pass on: nothing from
+    inside a reasoning block, nothing that could be the start of one, no white space before the first word.
+    One difference from strip_think: a closing mark with no opening one cannot be undone once text has gone out."""
+
+    def __init__(self):
+        self.raw, self.sent = "", 0
+
+    def _clean(self, last: bool) -> str:
+        t = self.raw
+        for rx in THINK_SPANS:
+            t = rx.sub("", t)
+        low = t.lower()
+        cut = min((i for i in (low.find(m) for m in THINK_STARTS) if i >= 0), default=-1)
+        if cut >= 0:                    # a block that is still open: everything from its mark on waits
+            t = t[:cut]
+        elif not last:                  # the tail may be the first letters of a mark
+            for n in range(min(len(t), max(len(m) for m in THINK_STARTS) - 1), 0, -1):
+                if any(m.startswith(low[-n:]) for m in THINK_STARTS):
+                    t = t[:-n]
+                    break
+        return t.lstrip()
+
+    def feed(self, piece: str, last: bool = False) -> str:
+        self.raw += piece or ""
+        t = self._clean(last)
+        if last:
+            t = t.rstrip()
+        new, self.sent = t[self.sent:], max(self.sent, len(t))
+        return new
+
+    @property
+    def text(self) -> str:
+        return strip_think(self.raw)
 
 
 def clean_request(body, max_tokens_cap: int) -> dict:
@@ -121,6 +174,14 @@ def clean_request(body, max_tokens_cap: int) -> dict:
     rf = body.get("response_format")
     if isinstance(rf, dict) and rf.get("type") in ("json_object", "json_schema", "text"):
         out["response_format"] = rf
+    if body.get("stream") is True:
+        out["stream"] = True
+    v = body.get("top_k")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 1 <= v <= 1000:
+        out["top_k"] = int(v)
+    g = body.get("grammar")
+    if isinstance(g, str) and g.strip() and len(g) <= GRAMMAR_LIMIT:
+        out["grammar"] = g
     return out
 
 
@@ -131,28 +192,43 @@ def openai_answer(model: str, content: str, finish: str, prompt_tokens: int, out
             "timing": timing}
 
 
-def make_timing(model, prompt_tokens, output_tokens, prompt_ms, output_ms, load_ms, total_ms) -> dict:
-    """The same keys mantisclaw reports, so each spoken scene change can be timed on the page."""
+def make_timing(model, prompt_tokens, output_tokens, prompt_ms, output_ms, load_ms, total_ms, **more) -> dict:
+    """The same keys mantisclaw reports, so each spoken scene change can be timed on the page. more: first_token_ms
+    (streamed answers: from the request reaching this server to the first piece of text) and cached_tokens (llama-server:
+    how much of the prompt came out of its cache)."""
     tps = round(output_tokens / (output_ms / 1000.0), 1) if output_tokens and output_ms and output_ms > 0 else None
     r = lambda v: None if v is None else round(v, 1)
     return {"model": model, "prompt_tokens": prompt_tokens, "output_tokens": output_tokens, "prompt_ms": r(prompt_ms),
-            "output_ms": r(output_ms), "load_ms": r(load_ms), "tokens_per_s": tps, "total_ms": r(total_ms)}
+            "output_ms": r(output_ms), "load_ms": r(load_ms), "tokens_per_s": tps, "total_ms": r(total_ms)} | {
+            k: (r(v) if isinstance(v, float) else v) for k, v in more.items() if v is not None}
+
+
+def stream_chunk(model: str, sid: str, delta: dict, finish=None, **more) -> dict:
+    return {"id": sid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]} | more
+
+
+def _num(v) -> int:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else 0
 
 
 # ---- proxy -------------------------------------------------------------------------------------------------------------
 class ProxyLLM:
     """Forwards to a language-model server. Two dialects:
 
-    openai   POST <base>/chat/completions, as llama-server, LM Studio, vLLM and NIM speak it.
+    openai   POST <base>/chat/completions, as LM Studio, vLLM and NIM speak it.
+    llamacpp the same address on llama.cpp's llama-server, plus what only it knows: cache_prompt and id_slot (the prompt
+             cache), chat_template_kwargs (thinking off), top_k, a GBNF grammar, and its "timings" in the answer.
     ollama   POST <root>/api/chat, Ollama's own API. It is used for Ollama because that is where "think": false is
              certain to work: the Nemotron tag thinks by default, and with thinking on a request took about 12 times
              longer in the owner's measurements.
-    With --llm-api auto (the default) the server asks <root>/api/version once; an Ollama answers it.
+    With --llm-api auto (the default) the server asks <root>/api/version once (an Ollama answers it), then
+    <root>/props (a llama-server answers that).
     """
     kind = "proxy"
 
     def __init__(self, url: str, model: str, key: str = "", api: str = "auto", extra: dict | None = None,
-                 num_ctx: int = DEFAULTS["num_ctx"]):
+                 num_ctx: int = DEFAULTS["num_ctx"], slot: int = DEFAULTS["slot"]):
         u = urlsplit(url)
         if u.scheme not in ("http", "https") or not u.netloc:
             raise SystemExit("--llm-url must be an http or https address, for example http://127.0.0.1:11434")
@@ -162,6 +238,7 @@ class ProxyLLM:
         host = f"[{u.hostname}]" if ":" in (u.hostname or "") else (u.hostname or "")
         self.shown = f"{u.scheme}://{host}{':' + str(u.port) if u.port else ''}{u.path.rstrip('/')}"
         self.model, self.key, self.api, self.extra, self.num_ctx = model, key, api, dict(extra or {}), num_ctx
+        self.slot = slot
         self.think_field = True         # an Ollama model that cannot think refuses the field; then it is left out
         self.session: aiohttp.ClientSession | None = None
         # The environment's web proxy is for the outside world; a language model on this computer is reached directly.
@@ -193,6 +270,15 @@ class ProxyLLM:
         except (ValueError, TypeError, AttributeError):          # something answered, and it is not an Ollama
             ok = False
         self.api = "ollama" if ok else "openai"
+        if not ok:
+            try:        # llama.cpp's own server describes itself at /props
+                async with self.session.get(self.root + "/props", headers=self._headers(), allow_redirects=False,
+                                            timeout=aiohttp.ClientTimeout(total=4)) as r:
+                    props = await r.json(content_type=None) if r.status == 200 else None
+                if isinstance(props, dict) and ("default_generation_settings" in props or "build_info" in props):
+                    self.api = "llamacpp"
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+                pass
         print(f"language model: {self.shown} speaks {self.api}", flush=True)
         return self.api
 
@@ -225,38 +311,30 @@ class ProxyLLM:
             e = e.get("message")
         return str(e)[:300] if e else ""
 
-    async def chat(self, req: dict) -> dict:
-        t0 = time.perf_counter()
-        dialect = await self._dialect()
-        if dialect == "ollama":
-            return await self._chat_ollama(req, t0)
-        body = {**self.extra, **{k: req[k] for k in FORWARD if k in req}, "model": self.model, "stream": False}
-        status, data = await self._post(self.base + "/chat/completions", body)
-        if status != 200:
-            raise LLMError(502, "upstream_error", f"The language model answered with HTTP {status}. {self._why(data)}".strip())
-        try:
-            choice = data["choices"][0]
-            content = choice["message"]["content"]
-        except (TypeError, KeyError, IndexError):
-            raise LLMError(502, "upstream_bad_answer", "The language model's answer was not a chat completion.")
-        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-        num = lambda v: int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
-        pt, ot = num(usage.get("prompt_tokens")), num(usage.get("completion_tokens"))
-        total = (time.perf_counter() - t0) * 1000
-        # An OpenAI-style server does not say how the time was split, so only the total is known here.
-        return openai_answer(self.model, strip_think(content if isinstance(content, str) else ""), choice.get("finish_reason") or "stop", pt, ot,
-                             make_timing(self.model, pt, ot, None, None, None, total)
-                             | ({"tokens_per_s": round(ot / (total / 1000), 1)} if ot and total > 0 else {}))
+    # -- what is sent
+    def _body_openai(self, req: dict, dialect: str, stream: bool) -> dict:
+        body = {**self.extra, **{k: req[k] for k in FORWARD if k in req}, "model": self.model, "stream": stream}
+        if stream:
+            body.setdefault("stream_options", {"include_usage": True})
+        if dialect == "llamacpp":
+            # --llm-extra wins over these defaults, never over the request's own settings.
+            ours = {"cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}}
+            if self.slot >= 0:
+                ours["id_slot"] = self.slot
+            body = {**ours, **body}
+            for k in ("top_k", "grammar"):
+                if k in req:
+                    body[k] = req[k]
+        return body
 
-    async def _chat_ollama(self, req: dict, t0: float) -> dict:
+    def _body_ollama(self, req: dict, stream: bool) -> dict:
         options = {"num_ctx": self.num_ctx, "temperature": req.get("temperature", DEFAULTS["temperature"]), "num_predict": req["max_tokens"]}
-        if "top_p" in req:
-            options["top_p"] = req["top_p"]
-        if "stop" in req:
-            options["stop"] = req["stop"]
+        for k in ("top_p", "top_k", "stop"):
+            if k in req:
+                options[k] = req[k]
         extra_options = self.extra.get("options") if isinstance(self.extra.get("options"), dict) else {}
         # --llm-extra wins over the defaults (keep_alive, think), never over the model, the messages or the request's own settings.
-        body = {"keep_alive": DEFAULTS["keep_alive"], **self.extra, "model": self.model, "stream": False, "messages": req["messages"],
+        body = {"keep_alive": DEFAULTS["keep_alive"], **self.extra, "model": self.model, "stream": stream, "messages": req["messages"],
                 "options": {**extra_options, **options}}
         rf = req.get("response_format") or {}
         if rf.get("type") == "json_object":
@@ -266,6 +344,49 @@ class ProxyLLM:
             body["format"] = schema if isinstance(schema, dict) else "json"
         if self.think_field and "think" not in body:
             body["think"] = False
+        return body
+
+    def _openai_timing(self, data: dict, pt: int, ot: int, total: float, **more) -> dict:
+        """An OpenAI-style server does not say how the time was split; llama-server does, in "timings"."""
+        tm = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+        f = lambda k: float(tm[k]) if isinstance(tm.get(k), (int, float)) and not isinstance(tm.get(k), bool) else None
+        if tm:
+            cached = _num(tm.get("cache_n"))
+            t = make_timing(self.model, pt or _num(tm.get("prompt_n")) + cached, ot or _num(tm.get("predicted_n")), f("prompt_ms"), f("predicted_ms"), None, total,
+                            cached_tokens=cached if "cache_n" in tm else None, **more)
+            return t
+        return make_timing(self.model, pt, ot, None, None, None, total, **more) | ({"tokens_per_s": round(ot / (total / 1000), 1)} if ot and total > 0 else {})
+
+    def _ollama_answer(self, data: dict, content: str, t0: float, **more) -> dict:
+        ms = lambda k: data[k] / 1e6 if isinstance(data.get(k), (int, float)) else None
+        pt, ot = _num(data.get("prompt_eval_count")), _num(data.get("eval_count"))
+        finish = "length" if data.get("done_reason") == "length" else "stop"
+        return openai_answer(self.model, content, finish, pt, ot,
+                             make_timing(self.model, pt, ot, ms("prompt_eval_duration"), ms("eval_duration"), ms("load_duration"),
+                                         (time.perf_counter() - t0) * 1000, **more))
+
+    # -- one answer, whole
+    async def chat(self, req: dict) -> dict:
+        t0 = time.perf_counter()
+        dialect = await self._dialect()
+        if dialect == "ollama":
+            return await self._chat_ollama(req, t0)
+        status, data = await self._post(self.base + "/chat/completions", self._body_openai(req, dialect, False))
+        if status != 200:
+            raise LLMError(502, "upstream_error", f"The language model answered with HTTP {status}. {self._why(data)}".strip())
+        try:
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+        except (TypeError, KeyError, IndexError):
+            raise LLMError(502, "upstream_bad_answer", "The language model's answer was not a chat completion.")
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        pt, ot = _num(usage.get("prompt_tokens")), _num(usage.get("completion_tokens"))
+        total = (time.perf_counter() - t0) * 1000
+        return openai_answer(self.model, strip_think(content if isinstance(content, str) else ""), choice.get("finish_reason") or "stop", pt, ot,
+                             self._openai_timing(data, pt, ot, total))
+
+    async def _chat_ollama(self, req: dict, t0: float) -> dict:
+        body = self._body_ollama(req, False)
         status, data = await self._post(self.root + "/api/chat", body)
         if status == 400 and body.get("think") is False and "think" in self._why(data).lower():
             self.think_field = False; del body["think"]
@@ -276,13 +397,126 @@ class ProxyLLM:
             content = data["message"]["content"]
         except (TypeError, KeyError):
             raise LLMError(502, "upstream_bad_answer", "The language model's answer was not a chat reply.")
-        ms = lambda k: data[k] / 1e6 if isinstance(data.get(k), (int, float)) else None
-        num = lambda k: int(data[k]) if isinstance(data.get(k), (int, float)) else 0
-        pt, ot = num("prompt_eval_count"), num("eval_count")
-        finish = "length" if data.get("done_reason") == "length" else "stop"
-        return openai_answer(self.model, strip_think(content if isinstance(content, str) else ""), finish, pt, ot,
-                             make_timing(self.model, pt, ot, ms("prompt_eval_duration"), ms("eval_duration"), ms("load_duration"),
-                                         (time.perf_counter() - t0) * 1000))
+        return self._ollama_answer(data, strip_think(content if isinstance(content, str) else ""), t0)
+
+    # -- one answer, piece by piece
+    async def chat_stream(self, req: dict):
+        """Yields ("delta", text) for each piece as the upstream sends it, then ("end", answer) once: the whole answer
+        in the same shape chat() returns. Raises LLMError like chat(). Closing this generator closes the upstream
+        request, and the model server stops writing."""
+        t0 = time.perf_counter()
+        dialect = await self._dialect()
+        ollama = dialect == "ollama"
+        url = self.root + "/api/chat" if ollama else self.base + "/chat/completions"
+        body = self._body_ollama(req, True) if ollama else self._body_openai(req, dialect, True)
+        for attempt in (1, 2):
+            try:
+                async with self.session.post(url, json=body, headers=self._headers(), allow_redirects=False) as r:
+                    if r.status != 200:
+                        raw = await r.content.read(64 * 1024)
+                        try:
+                            data = json.loads(raw.decode("utf-8", "replace"))
+                        except ValueError:
+                            data = None
+                        if ollama and attempt == 1 and r.status == 400 and body.get("think") is False and "think" in self._why(data).lower():
+                            self.think_field = False; del body["think"]
+                            continue
+                        raise LLMError(502, "upstream_error", f"The language model answered with HTTP {r.status}. {self._why(data)}".strip())
+                    async for item in self._read_stream(r, ollama, t0):
+                        yield item
+                    return
+            except aiohttp.ClientConnectorError:
+                raise LLMError(502, "upstream_down", f"The language model at {self.shown} did not answer. Is it running?")
+            except aiohttp.ClientError as e:
+                raise LLMError(502, "upstream_error", f"The connection to the language model failed ({type(e).__name__}).")
+
+    async def _read_stream(self, r, ollama: bool, t0: float):
+        flt, size, first_ms = ThinkFilter(), 0, None
+        last, finish, usage, got_any = {}, "stop", {}, False
+        ctype = r.headers.get("Content-Type", "")
+        if not ollama and "event-stream" not in ctype:      # a server that ignored "stream": one JSON body, passed on as one piece
+            raw = await r.content.read(ANSWER_LIMIT + 1)
+            while len(raw) <= ANSWER_LIMIT and not r.content.at_eof():
+                more = await r.content.read(ANSWER_LIMIT + 1 - len(raw))
+                if not more:
+                    break
+                raw += more
+            try:
+                data = json.loads(raw.decode("utf-8", "replace"))
+                choice = data["choices"][0]
+                content = choice["message"]["content"]
+            except (ValueError, TypeError, KeyError, IndexError):
+                raise LLMError(502, "upstream_bad_answer", "The language model's answer was not a chat completion.")
+            text = strip_think(content if isinstance(content, str) else "")
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+            pt, ot = _num(usage.get("prompt_tokens")), _num(usage.get("completion_tokens"))
+            total = (time.perf_counter() - t0) * 1000
+            if text:
+                yield "delta", text
+            yield "end", openai_answer(self.model, text, choice.get("finish_reason") or "stop", pt, ot, self._openai_timing(data, pt, ot, total))
+            return
+        try:
+            async for line in r.content:                    # one line at a time, as it arrives
+                size += len(line)
+                if size > ANSWER_LIMIT:
+                    raise LLMError(502, "upstream_error", "The language model's answer was too large.")
+                line = line.strip()
+                if not line:
+                    continue
+                if not ollama:
+                    if not line.startswith(b"data:"):
+                        continue
+                    line = line[5:].strip()
+                    if line == b"[DONE]":
+                        break
+                try:
+                    data = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                if data.get("error"):
+                    raise LLMError(502, "upstream_error", f"The language model stopped with an error. {self._why(data)}".strip())
+                got_any = True
+                if ollama:
+                    msg = data.get("message") if isinstance(data.get("message"), dict) else {}
+                    piece = msg.get("content") if isinstance(msg.get("content"), str) else ""
+                    if data.get("done"):
+                        last = data
+                else:
+                    ch = data["choices"][0] if isinstance(data.get("choices"), list) and data["choices"] and isinstance(data["choices"][0], dict) else {}
+                    delta = ch.get("delta") if isinstance(ch.get("delta"), dict) else {}
+                    piece = delta.get("content") if isinstance(delta.get("content"), str) else ""
+                    if ch.get("finish_reason"):
+                        finish = ch["finish_reason"]
+                    if isinstance(data.get("usage"), dict):
+                        usage = data["usage"]
+                    if isinstance(data.get("timings"), dict):
+                        last = data
+                out = flt.feed(piece) if piece else ""
+                if out:
+                    if first_ms is None:
+                        first_ms = (time.perf_counter() - t0) * 1000
+                    yield "delta", out
+                if ollama and data.get("done"):
+                    break
+        except ValueError:          # aiohttp: a line longer than its buffer
+            raise LLMError(502, "upstream_error", "The language model sent a line that was too long.")
+        except aiohttp.ClientError as e:
+            raise LLMError(502, "upstream_error", f"The connection to the language model broke in the middle of the answer ({type(e).__name__}).")
+        if not got_any:
+            raise LLMError(502, "upstream_bad_answer", "The language model's answer was not a chat reply.")
+        tail = flt.feed("", last=True)
+        if tail:
+            if first_ms is None:
+                first_ms = (time.perf_counter() - t0) * 1000
+            yield "delta", tail
+        text = flt.text
+        if ollama:
+            yield "end", self._ollama_answer(last, text, t0, first_token_ms=first_ms)
+        else:
+            pt, ot = _num(usage.get("prompt_tokens")), _num(usage.get("completion_tokens"))
+            yield "end", openai_answer(self.model, text, finish, pt, ot, self._openai_timing(last, pt, ot, (time.perf_counter() - t0) * 1000, first_token_ms=first_ms))
 
 
 # ---- local -------------------------------------------------------------------------------------------------------------
@@ -369,7 +603,9 @@ class LocalLLM:
         text = "".join(f"{m['role']}: {m['content']}\n" for m in messages) + "assistant:"
         return tok(text, return_tensors="pt")
 
-    def _generate(self, req: dict, cancel: threading.Event) -> dict:
+    def _generate(self, req: dict, cancel: threading.Event, on_text=None) -> dict:
+        """on_text: called on this thread with each new piece of text while the model writes (for a streamed answer).
+        The pieces are raw: reasoning marks and end marks are still in them, and the caller cuts them out."""
         import torch
         from transformers import StoppingCriteria, StoppingCriteriaList
 
@@ -393,6 +629,18 @@ class LocalLLM:
                 kw |= {"do_sample": False}
             if self.tok.pad_token_id is None and self.tok.eos_token_id is not None:
                 kw["pad_token_id"] = self.tok.eos_token_id
+            if on_text is not None:
+                try:        # transformers' own way of handing out text while it is written; without it the answer comes whole
+                    from transformers import TextStreamer
+
+                    class Pieces(TextStreamer):
+                        def on_finalized_text(self, text, stream_end=False):
+                            if text:
+                                on_text(text)
+
+                    kw["streamer"] = Pieces(self.tok, skip_prompt=True, skip_special_tokens=False)
+                except Exception:
+                    pass
             t1 = time.perf_counter()
             with torch.inference_mode():
                 out = self.net.generate(**enc, **kw)
@@ -416,7 +664,61 @@ class LocalLLM:
         return openai_answer(self.model, text.strip(), finish, n_in, n_out,
                              make_timing(self.model, n_in, n_out, (t1 - t0) * 1000, (t2 - t1) * 1000, self.load_ms, (t2 - t0) * 1000))
 
-    async def chat(self, req: dict) -> dict:
+    async def chat_stream(self, req: dict):
+        """Yields ("delta", text) while the model writes, then ("end", answer). The text is cut the same way as in
+        chat(): no reasoning blocks, nothing after an end mark or a stop word."""
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue = asyncio.Queue()
+        task = asyncio.ensure_future(self.chat(req, on_text=lambda t: loop.call_soon_threadsafe(q.put_nowait, t)))
+        task.add_done_callback(lambda f: q.put_nowait(None))
+        ends = [m for m in (*END_MARKS, *req.get("stop", [])) if m]
+        flt, raw, sent, closed, specials = ThinkFilter(), "", 0, False, None
+        marks = {"<think>", "</think>", "<thinking>", "</thinking>", "<|channel>", "<channel|>"}
+        try:
+            while True:
+                piece = await q.get()
+                if piece is None:
+                    break
+                if closed:
+                    continue
+                if specials is None:        # the model is loaded by now. Reasoning marks stay in: the filter needs to see them
+                    specials = [t for t in getattr(self.tok, "all_special_tokens", []) if t and t.lower() not in marks and t not in ends]
+                for sp in specials:         # a special token has no space in it, so it always arrives in one piece
+                    piece = piece.replace(sp, "")
+                raw += piece
+                cut = min((raw.find(m) for m in ends if m in raw), default=-1)
+                if cut >= 0:
+                    closed = True
+                # hold back what could be the first letters of an end mark or a stop word
+                keep = len(raw) if cut < 0 else cut
+                if cut < 0:
+                    for n in range(min(len(raw), max(len(m) for m in ends) - 1), 0, -1):
+                        if any(m.startswith(raw[-n:]) for m in ends):
+                            keep = len(raw) - n
+                            break
+                out = flt.feed(raw[sent:keep]) if keep > sent else ""
+                sent = max(sent, keep)
+                if out:
+                    yield "delta", out
+            answer = task.result()
+            # what the pieces did not carry (a held-back tail), so that the pieces add up to the answer
+            whole = answer["choices"][0]["message"]["content"]
+            got = flt.feed("", last=True)
+            if got:
+                yield "delta", got
+            done = len(flt.text) if whole.startswith(flt.text) else None
+            if done is not None and whole[done:]:
+                yield "delta", whole[done:]
+            yield "end", answer
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except BaseException:
+                    pass
+
+    async def chat(self, req: dict, on_text=None) -> dict:
         loop = asyncio.get_running_loop()
         try:        # loading may take minutes (a download); the request gives up, the loading goes on
             await asyncio.shield(self.begin_load(loop))
@@ -425,7 +727,7 @@ class LocalLLM:
         except Exception:
             raise LLMError(503, "load_failed", f"The language model did not load. {self.load_error}")
         cancel = threading.Event()
-        fut = loop.run_in_executor(self.pool, self._generate, req, cancel)
+        fut = loop.run_in_executor(self.pool, self._generate, req, cancel, on_text)
         try:
             return await asyncio.shield(fut)
         except asyncio.CancelledError:      # timed out or the page went away: stop writing, and wait until it has
@@ -462,22 +764,48 @@ class FakeLLM:
                "objects": [{"shape": "box", "color": "#d05050", "pos": [-2, 1, 0], "size": 2},
                            {"shape": "sphere", "color": "#5080d0", "pos": [2, 1, 0], "size": 2, "anim": {"kind": "bob", "speed": 1, "amount": 0.5}}]}
 
-    def __init__(self):
-        self.model = "fake"
+    # When the page asks for edits (its system message starts like this), the answer is a few edit lines by keyword.
+    EDITS = (("night", "set sky night"), ("sunset", "set sky sunset"), ("fog", "set fog 0.4"), ("tree", "add tree x3"), ("house", "add house"),
+             ("tower", "add tower"), ("bigger", "scale all 1.3"), ("smaller", "scale all 0.7"), ("remove", "remove box.1"), ("red", "recolor all red"),
+             ("closer", "cam orbit r=12 h=4"))
+
+    def __init__(self, rate: float = DEFAULTS["fake_rate"]):
+        self.model, self.rate = "fake", max(1.0, rate)
 
     async def start(self): pass
     async def close(self): pass
 
-    async def chat(self, req: dict) -> dict:
-        t0 = time.perf_counter()
+    def _text(self, req: dict) -> str:
         words = next((m["content"] for m in reversed(req["messages"]) if m["role"] == "user"), "").lower()
         ask = words.rsplit("request:", 1)[-1]           # the page sends "Scene now: ... Request: ..."; pick by the request
+        system = next((m["content"] for m in req["messages"] if m["role"] == "system"), "")
+        if system.startswith("You change a small 3D scene with short edit lines"):
+            lines = [line for word, line in self.EDITS if word in ask] or ["set fog 0.2"]
+            return "\n".join(lines + ["caption " + ask.strip()[:80]])
         spec = next((s for k, s in self.SCENES.items() if k in ask), self.DEFAULT)
-        text = json.dumps(spec, separators=(",", ":"))
-        await asyncio.sleep(0.2)
-        n_in, n_out = sum(len(m["content"]) for m in req["messages"]) // 4, len(text) // 4
+        return json.dumps(spec, separators=(",", ":"))
+
+    def _answer(self, req: dict, text: str, t0: float, **more) -> dict:
+        n_in, n_out = sum(len(m["content"]) for m in req["messages"]) // 4, max(1, len(text) // 4)
         ms = (time.perf_counter() - t0) * 1000
-        return openai_answer("fake", text, "stop", n_in, n_out, make_timing("fake", n_in, n_out, 0.0, ms, 0.0, ms))
+        return openai_answer("fake", text, "stop", n_in, n_out, make_timing("fake", n_in, n_out, 0.0, ms, 0.0, ms, **more))
+
+    async def chat(self, req: dict) -> dict:
+        t0 = time.perf_counter()
+        text = self._text(req)
+        await asyncio.sleep(0.2)
+        return self._answer(req, text, t0)
+
+    async def chat_stream(self, req: dict):
+        """The same answer in pieces of four letters, self.rate pieces a second: about how a real model's tokens arrive."""
+        t0 = time.perf_counter()
+        text = self._text(req)
+        first = None
+        for i in range(0, len(text), 4):
+            await asyncio.sleep(1.0 / self.rate)
+            first = first if first is not None else (time.perf_counter() - t0) * 1000
+            yield "delta", text[i:i + 4]
+        yield "end", self._answer(req, text, t0, first_token_ms=first)
 
 
 # ---- the routes --------------------------------------------------------------------------------------------------------
@@ -549,11 +877,28 @@ async def chat_completions(request):
         if llm.state != "ready":
             return _error(503, "loading", "The language model is still loading. Try again in a minute.")
     gate = app["llm_gate"]
+    if gate["busy"] and gate.get("warm"):
+        # The start-up warm-up holds the gate while the model loads (a minute on a T4). A real request waits for it,
+        # as it waited for the load before there was a warm-up; it is not told "busy".
+        warm, tw = app.get("llm_warm_task"), time.perf_counter()
+        while warm is not None and not warm.done() and gate.get("warm") and time.perf_counter() - tw < app["llm_timeout"]:
+            await asyncio.wait({warm}, timeout=0.25)
+            if request.transport is None or request.transport.is_closing():
+                return web.Response(status=499)
+        if gate.get("warm"):
+            return _error(503, "loading", "The language model is still loading. Try again in a minute.")
     if gate["busy"]:           # no await between this test and the line that sets it, so two requests cannot both pass
         return _error(429, "busy", "The language model is busy with another request. Try again when it has answered.")
     gate["busy"] = True
     t0 = time.perf_counter()
     status, note = 200, ""
+    if req.pop("stream", False) and hasattr(llm, "chat_stream"):
+        try:
+            resp, status, note = await _serve_stream(request, llm, req, t0)
+            return resp
+        finally:
+            gate["busy"] = False
+            print(f"llm {llm.model}: HTTP {status} in {(time.perf_counter() - t0) * 1000:.0f} ms streamed {note}".rstrip(), flush=True)
     task = asyncio.ensure_future(llm.chat(req))
     try:
         try:
@@ -589,6 +934,122 @@ async def chat_completions(request):
         print(f"llm {llm.model}: HTTP {status} in {(time.perf_counter() - t0) * 1000:.0f} ms {note}".rstrip(), flush=True)
 
 
+class _Gone(Exception):
+    """The page closed the connection."""
+
+
+async def _serve_stream(request, llm, req: dict, t0: float):
+    """A streamed answer: each piece goes to the page the moment it comes. Returns (response, status, note for the log).
+    The same watch as for a whole answer runs between pieces: the page going away or the time limit ends it, and ending
+    it closes the generator, which closes the upstream request (or stops the local model after its current token)."""
+    app = request.app
+    deadline = t0 + app["llm_timeout"]
+    sid = f"chatcmpl-{int(time.time() * 1000)}"
+    agen = llm.chat_stream(req)
+    resp, pieces, first_ms = None, 0, None
+    gone = lambda: request.transport is None or request.transport.is_closing()
+
+    async def nxt():
+        task = asyncio.ensure_future(agen.__anext__())
+        try:
+            while not (await asyncio.wait({task}, timeout=0.25))[0]:
+                if gone() or time.perf_counter() > deadline:
+                    task.cancel()
+                    await asyncio.wait({task})
+                    raise _Gone() if gone() else asyncio.TimeoutError()
+        except asyncio.CancelledError:      # the server is stopping
+            task.cancel()
+            raise
+        return task.result()
+
+    async def send(obj):
+        await resp.write(b"data: " + (obj if isinstance(obj, bytes) else json.dumps(obj, separators=(",", ":")).encode()) + b"\n\n")
+
+    async def begin():
+        # The cors middleware adds its headers when a handler returns; a stream has sent its headers long before
+        # that, so they are set here. The origin was checked by _gate.
+        headers = dict(SSE_HEADERS)
+        origin = request.headers.get("Origin")
+        if origin:
+            headers |= {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+        r = web.StreamResponse(status=200, headers=headers)
+        await r.prepare(request)
+        return r
+
+    try:
+        try:
+            while True:
+                try:
+                    kind, val = await nxt()
+                except StopAsyncIteration:
+                    break
+                if resp is None:
+                    resp = await begin()
+                    await send(stream_chunk(llm.model, sid, {"role": "assistant", "content": ""}))
+                if kind == "delta":
+                    pieces += 1
+                    if first_ms is None:
+                        first_ms = (time.perf_counter() - t0) * 1000
+                    await send(stream_chunk(llm.model, sid, {"content": val}))
+                else:
+                    tm = dict(val.get("timing") or {})
+                    tm.setdefault("first_token_ms", None if first_ms is None else round(first_ms, 1))
+                    tm["total_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+                    await send(stream_chunk(llm.model, sid, {}, val["choices"][0].get("finish_reason") or "stop", usage=val.get("usage"), timing=tm))
+                    note = (f"{tm.get('prompt_tokens')} in, {tm.get('output_tokens')} out, {tm.get('tokens_per_s')} tokens/s, "
+                            f"first piece after {tm.get('first_token_ms')} ms")
+                    await send(b"[DONE]")
+                    await resp.write_eof()
+                    return resp, 200, note
+            raise LLMError(502, "upstream_bad_answer", "The language model's answer ended without a last piece.")
+        except _Gone:
+            return (resp or web.Response(status=499)), 499, "the page went away"
+        except (ConnectionResetError, ConnectionError):
+            return (resp or web.Response(status=499)), 499, "the page went away"
+        except asyncio.TimeoutError:
+            if resp is None:
+                if llm.state == "loading":
+                    return _error(503, "loading", "The language model is still loading. Try again in a minute."), 503, "loading"
+                return _error(504, "timeout", f"The language model did not answer in {app['llm_timeout']:.0f} seconds."), 504, "timeout"
+            e = LLMError(504, "timeout", f"The language model did not finish in {app['llm_timeout']:.0f} seconds.")
+        except LLMError as err:
+            if resp is None:
+                return _error(err.status, err.code, err.message), err.status, err.code
+            e = err
+        # an error after the first piece: say it in the stream, so the page can keep what it has and report
+        try:
+            await send({"error": {"message": e.message, "code": e.code, "type": "electric_sheep_llm"}})
+            await send(b"[DONE]")
+            await resp.write_eof()
+        except (ConnectionResetError, ConnectionError, RuntimeError):
+            pass
+        return resp, e.status, f"{e.code} after {pieces} pieces"
+    finally:
+        try:
+            await agen.aclose()
+        except BaseException:
+            pass
+
+
+async def _warm(app, llm):
+    """One tiny request when the server starts, so the first real one does not wait for the model to load (3.5 s on
+    an L4, 57 s on a T4 in the owner's measurements). It holds the one-at-a-time gate while it runs; a request that
+    comes in meanwhile waits for it (gate["warm"]) and is not turned away as busy."""
+    gate = app["llm_gate"]
+    if gate["busy"]:
+        return
+    gate["busy"] = gate["warm"] = True
+    t0 = time.perf_counter()
+    try:
+        a = await asyncio.wait_for(llm.chat({"messages": [{"role": "user", "content": "Say OK."}], "max_tokens": 1, "temperature": 0.0}), timeout=300)
+        tm = a.get("timing", {})
+        print(f"llm {llm.model}: warm in {(time.perf_counter() - t0) * 1000:.0f} ms (load {tm.get('load_ms')} ms)", flush=True)
+    except (LLMError, asyncio.TimeoutError) as e:
+        print(f"llm {llm.model}: the warm-up request did not work ({getattr(e, 'message', None) or type(e).__name__}). The first request will say more.", flush=True)
+    finally:
+        gate["busy"] = gate["warm"] = False
+
+
 def add_arguments(ap):
     g = ap.add_argument_group("language model (for talking to the 3D scene)",
                               "Served at /llm/v1 in the OpenAI chat-completions shape, behind the same token and origin rule as the stream.")
@@ -603,9 +1064,15 @@ def add_arguments(ap):
                         "diffusion engine: both slow down while it writes, and both must fit in its memory")
     g.add_argument("--llm-max-tokens", type=int, default=DEFAULTS["max_tokens"], help="the longest answer a request may ask for")
     g.add_argument("--llm-preload", action="store_true", help="local model: load it when the server starts, not at the first request")
-    g.add_argument("--llm-api", default="auto", choices=("auto", "openai", "ollama"),
-                   help="how to speak to --llm-url. auto asks the address whether it is an Ollama and then uses Ollama's own API, "
-                        "where the model's thinking can be switched off for certain")
+    g.add_argument("--llm-api", default="auto", choices=("auto", "openai", "ollama", "llamacpp"),
+                   help="how to speak to --llm-url. auto asks the address whether it is an Ollama (then Ollama's own API is used, "
+                        "where the model's thinking can be switched off for certain) or llama.cpp's llama-server (then its prompt "
+                        "cache, slot and thinking switch are used)")
+    g.add_argument("--llm-slot", type=int, default=DEFAULTS["slot"],
+                   help="llama-server: the slot every request is sent to, so its cached prompt stays in place (-1: let the server choose)")
+    g.add_argument("--no-llm-warm", dest="llm_warm", action="store_false",
+                   help="with --llm-url: do not send one tiny request at start. By default one is sent, so the model is loaded "
+                        "before the first real request")
     g.add_argument("--llm-extra", default=None,
                    help="JSON object added to every upstream request, for example '{\"chat_template_kwargs\": {\"enable_thinking\": false}}' "
                         "for llama-server")
@@ -626,7 +1093,8 @@ def build(args, engine_device: str):
             raise SystemExit("--llm-extra must be a JSON object.")
         if not isinstance(extra, dict):
             raise SystemExit("--llm-extra must be a JSON object.")
-        return ProxyLLM(args.llm_url, args.llm_model or DEFAULTS["ollama_model"], key, args.llm_api, extra, args.llm_ctx)
+        return ProxyLLM(args.llm_url, args.llm_model or DEFAULTS["ollama_model"], key, args.llm_api, extra, args.llm_ctx,
+                        getattr(args, "llm_slot", DEFAULTS["slot"]))
     if not args.llm_model:
         return None
     if args.llm_model == "fake":
@@ -653,8 +1121,13 @@ def setup(app, args, origin_allowed, engine_device: str):
         await llm.start()
         if isinstance(llm, LocalLLM) and args.llm_preload:
             llm.begin_load(asyncio.get_running_loop()).add_done_callback(lambda f: f.cancelled() or f.exception())  # already printed
+        if isinstance(llm, ProxyLLM) and getattr(args, "llm_warm", True):
+            app["llm_warm_task"] = asyncio.ensure_future(_warm(app, llm))
 
     async def on_stop(app):
+        t = app.get("llm_warm_task")
+        if t is not None and not t.done():
+            t.cancel()
         await llm.close()
 
     app.on_startup.append(on_start); app.on_cleanup.append(on_stop)

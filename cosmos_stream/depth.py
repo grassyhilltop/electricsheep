@@ -39,6 +39,20 @@ class DepthEstimator:
         return F.interpolate(d, size=(H, W), mode="bilinear").expand(-1, 3, -1, -1)
 
 
+def blur_map(d: torch.Tensor, sigma: float) -> torch.Tensor:
+    """Gaussian blur of a map [B,C,H,W], sigma in pixels (0 or less: unchanged). Edges are repeated, not darkened.
+    A blurred depth map tells the ControlNet where things are but not their exact outline."""
+    if sigma <= 0:
+        return d
+    r = max(1, int(3 * sigma + 0.5))
+    x = torch.arange(-r, r + 1, device=d.device, dtype=torch.float32)
+    k = torch.exp(-x * x / (2 * sigma * sigma)); k = (k / k.sum()).to(d.dtype)
+    C = d.shape[1]
+    r = min(r, d.shape[-1] - 1, d.shape[-2] - 1); k = k[len(k) // 2 - r:len(k) // 2 + r + 1]; k = k / k.sum()
+    d = F.conv2d(F.pad(d, (r, r, 0, 0), mode="replicate"), k.view(1, 1, 1, -1).expand(C, 1, 1, -1), groups=C)
+    return F.conv2d(F.pad(d, (0, 0, r, r), mode="replicate"), k.view(1, 1, -1, 1).expand(C, 1, -1, 1), groups=C)
+
+
 def canny_edges(frames: torch.Tensor, lo: int = 100, hi: int = 200) -> torch.Tensor:
     """frames [T,3,H,W] in [0,1] -> white-on-black edge maps [T,3,H,W] (cv2.Canny 100/200, as Cosmos Transfer trains on)."""
     import cv2
