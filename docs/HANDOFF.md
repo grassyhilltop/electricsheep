@@ -3,6 +3,21 @@
 Updated 25 Dec 2026, about 2:40 am US Eastern, after round three. Read this first; `docs/index.html` is the public
 write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
 
+## Round eight in short (31 Dec, morning ET)
+
+* **Speed switches in the studio**: a Speed group (mode, key frames, advanced, control softness) switches the running
+  server; the Mac launcher takes `PRESET=` and `BACKEND=`. Tested against the mock and tiny models only, not on a GPU or Mac.
+* **Is the SD-Turbo base sane? Yes** (results/round8/sd_sanity_t4.txt, docs/SD_BASELINE.md): UNet 80 ms, ControlNet 32,
+  depth 12, TAESD 16 + 18 on a T4. TensorRT measured no faster than PyTorch for this UNet (83 ms). channels_last is 1.23x
+  for the same picture (preset `fast`).
+* **DLSS**: cannot run on plain frames. NVIDIA's video super resolution package installed but would not load on the T4.
+  Learned upscalers cost 17 to 32 ms on a T4; bicubic + sharpen 1.4 ms (docs/DLSS.md).
+* **Nano on a T4** (first Nano timings since the A100): `--low-ram 1` loader; 640x352: 3.9 fps at 2 steps, 5.0 at 1 step;
+  changed-token reuse 6.4 to 10.3 fps but with a corrupted patch near moving objects (docs/media/nano_options_t4.jpg).
+  Sweeps: bench/sweeps/transfer_speed_t4.json, transfer_speed2_t4.json.
+* **Core ML** inherits key frames, held depth/ControlNet and still-frame skipping; 384 px needs one export (docs/COREML.md).
+* **Language models**: docs/SLM_FRONTIER.md (slmarena.org leaders and their speed methods).
+
 ## Round seven in short (31 Dec, early morning ET)
 
 * **SD-Turbo speed, measured on a T4** (results/round7/): base 6.4 fps; preset `fast` 7.9 with the identical picture;

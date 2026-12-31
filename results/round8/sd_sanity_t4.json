@@ -1,0 +1,347 @@
+{
+ "what": "bench/sd_sanity.py: each part of the SD-Turbo engine timed alone, then the engine",
+ "dry": false,
+ "models": {
+  "model": "stabilityai/sd-turbo",
+  "controlnet": "thibaud/controlnet-sd21-depth-diffusers",
+  "taesd": "madebyollin/taesd",
+  "depth_model": "depth-anything/Depth-Anything-V2-Small-hf"
+ },
+ "size": 512,
+ "dtype": "torch.float16",
+ "iters": 50,
+ "warmup": 5,
+ "load_s": 13.8,
+ "env": {
+  "torch": "2.14.1+cu130",
+  "python": "3.13.18",
+  "device": "cuda",
+  "cudnn_benchmark": false,
+  "threads": 1,
+  "diffusers": "0.44.0.dev0",
+  "transformers": "5.24.1",
+  "torch_tensorrt": "not importable (ModuleNotFoundError)",
+  "tensorrt": "not importable (ModuleNotFoundError)",
+  "onnx": "not importable (ModuleNotFoundError)",
+  "xformers": "not importable (ModuleNotFoundError)",
+  "gpu": "Tesla T4",
+  "gpu_capability": "7.5",
+  "gpu_memory_gb": 14.6,
+  "cuda": "13.0",
+  "cudnn": 92400,
+  "sdpa_flash_allowed": true,
+  "sdpa_mem_efficient_allowed": true,
+  "sdpa_math_allowed": true,
+  "nvidia_smi_start": {
+   "temperature.gpu": "36",
+   "power.draw": "26.66 W",
+   "power.limit": "70.00 W",
+   "utilization.gpu": "0 %",
+   "memory.used": "3223 MiB",
+   "clocks_throttle_reasons.active": "0x0000000000000000"
+  },
+  "cpu_count": 2,
+  "nvidia_smi_end": {
+   "temperature.gpu": "65",
+   "power.draw": "66.42 W",
+   "power.limit": "70.00 W",
+   "utilization.gpu": "99 %",
+   "memory.used": "3677 MiB",
+   "clocks_throttle_reasons.active": "0x0000000000000004"
+  }
+ },
+ "rows": {
+  "sdpa": {
+   "ms": 1.657,
+   "mean": 1.665,
+   "min": 1.597,
+   "p95": 1.792,
+   "n": 50,
+   "note": "one self-attention call, 4096 tokens, 5 heads"
+  },
+  "manual_attention": {
+   "ms": 5.725,
+   "mean": 5.697,
+   "min": 5.328,
+   "p95": 5.815,
+   "n": 50,
+   "note": "the same as matmul + softmax; if this is not slower than sdpa, the fused kernel is not in use"
+  },
+  "unet": {
+   "ms": 79.617,
+   "mean": 80.06,
+   "min": 78.395,
+   "p95": 82.0,
+   "n": 50,
+   "note": "bare UNet, NCHW, stock attention"
+  },
+  "unet_channels_last": {
+   "ms": 60.981,
+   "mean": 61.098,
+   "min": 59.376,
+   "p95": 63.965,
+   "n": 50
+  },
+  "unet_cudnn_benchmark": {
+   "ms": 61.366,
+   "mean": 61.585,
+   "min": 59.392,
+   "p95": 64.901,
+   "n": 50,
+   "note": "channels_last + cudnn.benchmark"
+  },
+  "unet_compile_default": {
+   "error": "TypeError: UNet2DConditionModel does not support len()"
+  },
+  "unet_compile_reduce_overhead": {
+   "error": "TypeError: UNet2DConditionModel does not support len()"
+  },
+  "controlnet": {
+   "ms": 31.992,
+   "mean": 32.492,
+   "min": 29.995,
+   "p95": 37.673,
+   "n": 50,
+   "note": "the depth ControlNet alone, NCHW"
+  },
+  "unet_controlnet": {
+   "ms": 113.435,
+   "mean": 113.482,
+   "min": 112.092,
+   "p95": 114.806,
+   "n": 50,
+   "note": "ControlNet, then the UNet with its residuals, NCHW"
+  },
+  "unet_controlnet_channels_last": {
+   "ms": 87.601,
+   "mean": 89.784,
+   "min": 84.961,
+   "p95": 102.551,
+   "n": 50
+  },
+  "taesd_encode": {
+   "ms": 15.816,
+   "mean": 15.856,
+   "min": 15.705,
+   "p95": 16.093,
+   "n": 50
+  },
+  "taesd_decode": {
+   "ms": 17.911,
+   "mean": 18.002,
+   "min": 17.366,
+   "p95": 18.944,
+   "n": 50
+  },
+  "depth_net_364": {
+   "ms": 12.926,
+   "mean": 13.052,
+   "min": 11.898,
+   "p95": 14.119,
+   "n": 50,
+   "note": "depth network alone, 364 x 364 input"
+  },
+  "depth_net_266": {
+   "ms": 11.519,
+   "mean": 11.953,
+   "min": 10.887,
+   "p95": 15.984,
+   "n": 50,
+   "note": "depth network alone, 266 x 266 input"
+  },
+  "depth_estimator": {
+   "ms": 12.417,
+   "mean": 12.713,
+   "min": 11.774,
+   "p95": 14.505,
+   "n": 50,
+   "note": "the engine's whole depth call for one frame (364 px input at 512 px)"
+  },
+  "engine_default": {
+   "ms": 162.083,
+   "mean": 162.329,
+   "min": 160.59,
+   "p95": 164.116,
+   "n": 50,
+   "fps": 6.16,
+   "config": {},
+   "stages_ms": {
+    "encode_and_depth": 24.85,
+    "unet_and_controlnet": 117.0,
+    "decode": 19.16,
+    "other": 1.32
+   },
+   "skipped_frames": 0
+  },
+  "engine_no_bank": {
+   "ms": 159.802,
+   "mean": 160.228,
+   "min": 157.014,
+   "p95": 164.489,
+   "n": 50,
+   "fps": 6.24,
+   "config": {
+    "bank": "none"
+   },
+   "stages_ms": {
+    "encode_and_depth": 25.65,
+    "unet_and_controlnet": 113.93,
+    "decode": 19.33,
+    "other": 1.32
+   },
+   "skipped_frames": 0
+  },
+  "engine_no_control": {
+   "ms": 124.692,
+   "mean": 124.782,
+   "min": 122.943,
+   "p95": 126.867,
+   "n": 50,
+   "fps": 8.01,
+   "config": {
+    "control": "none"
+   },
+   "stages_ms": {
+    "encode_and_depth": 16.65,
+    "unet_and_controlnet": 87.22,
+    "decode": 19.6,
+    "other": 1.31
+   },
+   "skipped_frames": 0
+  },
+  "engine_bare": {
+   "ms": 120.605,
+   "mean": 120.583,
+   "min": 118.125,
+   "p95": 121.736,
+   "n": 50,
+   "fps": 8.29,
+   "config": {
+    "bank": "none",
+    "control": "none"
+   },
+   "stages_ms": {
+    "encode_and_depth": 16.73,
+    "unet_and_controlnet": 83.25,
+    "decode": 19.37,
+    "other": 1.23
+   },
+   "skipped_frames": 0
+  },
+  "engine_channels_last": {
+   "ms": 131.986,
+   "mean": 134.487,
+   "min": 126.62,
+   "p95": 150.681,
+   "n": 50,
+   "fps": 7.44,
+   "config": {
+    "channels_last": true
+   },
+   "stages_ms": {
+    "encode_and_depth": 22.43,
+    "unet_and_controlnet": 95.46,
+    "decode": 15.28,
+    "other": 1.32
+   },
+   "skipped_frames": 0
+  },
+  "engine_fast": {
+   "ms": 130.685,
+   "mean": 130.561,
+   "min": 128.274,
+   "p95": 131.935,
+   "n": 50,
+   "fps": 7.66,
+   "config": {
+    "preset": "fast"
+   },
+   "stages_ms": {
+    "encode_and_depth": 21.42,
+    "unet_and_controlnet": 92.34,
+    "decode": 15.35,
+    "other": 1.45
+   },
+   "skipped_frames": 0
+  },
+  "engine_default_cudnn_benchmark": {
+   "ms": 170.254,
+   "mean": 170.213,
+   "min": 166.834,
+   "p95": 173.669,
+   "n": 50,
+   "fps": 5.87,
+   "config": {},
+   "stages_ms": {
+    "encode_and_depth": 26.27,
+    "unet_and_controlnet": 122.66,
+    "decode": 19.91,
+    "other": 1.37
+   },
+   "skipped_frames": 0,
+   "note": "cudnn.benchmark on"
+  },
+  "engine_default_again": {
+   "ms": 172.113,
+   "mean": 171.918,
+   "min": 168.161,
+   "p95": 175.222,
+   "n": 50,
+   "fps": 5.82,
+   "config": {},
+   "stages_ms": {
+    "encode_and_depth": 26.17,
+    "unet_and_controlnet": 124.21,
+    "decode": 20.14,
+    "other": 1.4
+   },
+   "skipped_frames": 0
+  },
+  "unet_again": {
+   "ms": 88.752,
+   "mean": 88.794,
+   "min": 87.066,
+   "p95": 89.997,
+   "n": 50,
+   "note": "the first UNet row again; slower here means the card slowed down during the run"
+  },
+  "unet_tensorrt": {
+   "skipped": "neither torch_tensorrt nor onnx + tensorrt imports here (see bench/trt_env.sh)"
+  }
+ },
+ "shapes": {
+  "latent": [
+   1,
+   4,
+   64,
+   64
+  ],
+  "text": [
+   1,
+   77,
+   1024
+  ],
+  "timestep": 799
+ },
+ "params_million": {
+  "unet": 865.9,
+  "controlnet": 364.2,
+  "taesd": 2.4,
+  "depth": 24.8
+ },
+ "peak_gb": 3.34,
+ "derived": {
+  "controlnet_adds_ms": 33.818,
+  "controlnet_as_share_of_unet": 0.402,
+  "channels_last_speedup": 1.306,
+  "sdpa_speedup_over_manual": 3.455,
+  "bank_costs_ms": 2.281,
+  "control_and_depth_cost_ms": 37.391,
+  "engine_channels_last_speedup": 1.228,
+  "engine_cudnn_benchmark_speedup": 0.952,
+  "drift_unet_end_over_start": 1.115,
+  "drift_engine_end_over_start": 1.062,
+  "sum_of_parts_ms": 159.579,
+  "engine_default_minus_parts_ms": 2.504
+ }
+}

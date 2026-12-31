@@ -1,0 +1,39 @@
+{
+ "gpu": "Colab T4 (16 GB), 31 Dec 2026",
+ "sd_turbo_baseline_ms": {
+  "unet": 79.6,
+  "unet_channels_last": 61.0,
+  "controlnet": 32.0,
+  "unet_plus_controlnet": 113.4,
+  "taesd_encode": 15.8,
+  "taesd_decode": 17.9,
+  "depth": 12.4,
+  "engine_default_total": 162.1,
+  "feature_bank": 2.3,
+  "unet_tensorrt": 83.4,
+  "note": "TensorRT (torch-tensorrt 2.15, 238 s build) was no faster than plain PyTorch for this UNet on a T4. channels_last is the one untuned item: 1.23x for the same picture; it is what preset fast turns on."
+ },
+ "upscalers_360_to_512_ms": {
+  "bicubic": 0.5,
+  "guided": 1.1,
+  "bicubic+rcas": 1.4,
+  "fsr1": 8.9,
+  "real-esrgan anime": 17.0,
+  "span 2x": 30.1,
+  "real-esrgan general": 31.6,
+  "nvidia video super resolution (nvidia-vfx)": "installed but failed to load on this T4: 'requested feature or capability was not found'"
+ },
+ "nano_640x352_fps": {
+  "4 steps": 2.64,
+  "2 steps": 3.92,
+  "1 step": 5.02,
+  "2 steps window 3": 4.22,
+  "448x256 2 steps": 8.5,
+  "832x480 2 steps window 3": 2.66,
+  "pooled history": 4.04,
+  "every other history latent": 3.99,
+  "changed-token reuse, half the frame changing": 6.4,
+  "changed-token reuse, 13% changing": 10.26,
+  "note": "first Nano run on a T4, through the new low-memory loader; peak 14.2 GB. Reuse leaves a corrupted patch next to the moving object in two of three runs (docs/media/nano_options_t4.jpg). History options gain 3 to 4%."
+ }
+}

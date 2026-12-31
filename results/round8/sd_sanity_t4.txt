@@ -1,0 +1,43 @@
+sd_sanity  gpu: Tesla T4  torch 2.14.1+cu130  512 px  torch.float16  median of 50 after 5 warm-up
+attention kernels allowed: flash True, mem-efficient True, math True; cudnn.benchmark False
+
+row                                       ms       p95     fps  note
+sdpa                                    1.66      1.79   603.5  one self-attention call, 4096 tokens, 5 heads
+manual_attention                        5.72      5.82   174.7  the same as matmul + softmax; if this is not slower than sdpa, the fused kernel is not in use
+unet                                   79.62     82.00    12.6  bare UNet, NCHW, stock attention
+unet_channels_last                     60.98     63.97    16.4  
+unet_cudnn_benchmark                   61.37     64.90    16.3  channels_last + cudnn.benchmark
+unet_compile_default                       -         -       -  TypeError: UNet2DConditionModel does not support len()
+unet_compile_reduce_overhead               -         -       -  TypeError: UNet2DConditionModel does not support len()
+controlnet                             31.99     37.67    31.3  the depth ControlNet alone, NCHW
+unet_controlnet                       113.44    114.81     8.8  ControlNet, then the UNet with its residuals, NCHW
+unet_controlnet_channels_last          87.60    102.55    11.4  
+taesd_encode                           15.82     16.09    63.2  
+taesd_decode                           17.91     18.94    55.8  
+depth_net_364                          12.93     14.12    77.4  depth network alone, 364 x 364 input
+depth_net_266                          11.52     15.98    86.8  depth network alone, 266 x 266 input
+depth_estimator                        12.42     14.51    80.5  the engine's whole depth call for one frame (364 px input at 512 px)
+engine_default                        162.08    164.12     6.2  enc+depth 24.85  unet+cn 117.0  dec 19.16  other 1.32
+engine_no_bank                        159.80    164.49     6.3  enc+depth 25.65  unet+cn 113.93  dec 19.33  other 1.32
+engine_no_control                     124.69    126.87     8.0  enc+depth 16.65  unet+cn 87.22  dec 19.6  other 1.31
+engine_bare                           120.61    121.74     8.3  enc+depth 16.73  unet+cn 83.25  dec 19.37  other 1.23
+engine_channels_last                  131.99    150.68     7.6  enc+depth 22.43  unet+cn 95.46  dec 15.28  other 1.32
+engine_fast                           130.69    131.94     7.7  enc+depth 21.42  unet+cn 92.34  dec 15.35  other 1.45
+engine_default_cudnn_benchmark        170.25    173.67     5.9  cudnn.benchmark on
+engine_default_again                  172.11    175.22     5.8  enc+depth 26.17  unet+cn 124.21  dec 20.14  other 1.4
+unet_again                             88.75     90.00    11.3  the first UNet row again; slower here means the card slowed down during the run
+unet_tensorrt                              -         -       -  neither torch_tensorrt nor onnx + tensorrt imports here (see bench/trt_env.sh)
+
+derived:
+  controlnet_adds_ms                                   33.818
+  controlnet_as_share_of_unet                          0.402
+  channels_last_speedup                                1.306
+  sdpa_speedup_over_manual                             3.455
+  bank_costs_ms                                        2.281
+  control_and_depth_cost_ms                            37.391
+  engine_channels_last_speedup                         1.228
+  engine_cudnn_benchmark_speedup                       0.952
+  drift_unet_end_over_start                            1.115
+  drift_engine_end_over_start                          1.062
+  sum_of_parts_ms                                      159.579
+  engine_default_minus_parts_ms                        2.504

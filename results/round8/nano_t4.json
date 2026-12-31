@@ -1,0 +1,319 @@
+[
+  {
+    "name": "t4_2step_256_t4",
+    "group": "t4",
+    "engine": "nano-sim-transfer",
+    "prompt": "A small town of houses and trees on a green hill, daylight, realistic.",
+    "config": {
+      "control": "given",
+      "width": 448,
+      "height": 256,
+      "steps": 2,
+      "merge_control": true,
+      "merge_replay": true,
+      "attn_fold": true
+    },
+    "device": "cuda",
+    "dtype": "torch.float16",
+    "fps": 8.5,
+    "ms_per_4_frames": 470.8,
+    "ms_per_group": {
+      "control_encode": 14.2,
+      "control_and_replay_passes": 209.6,
+      "denoise_passes": 238.0,
+      "decode": 7.7
+    },
+    "passes_per_group": 2,
+    "forwards_per_latent": 2,
+    "token_passes_per_latent": 4,
+    "tokens_per_latent": 112,
+    "context_keys": 1325,
+    "context_slots": 1325,
+    "control_prep_ms_per_4_frames": 0.0,
+    "fps_with_control_prep": 8.5,
+    "token_passes_mean": 4.0,
+    "forwards_mean": 2.0,
+    "changed_fraction_mean": null,
+    "quant": "",
+    "out_size": [
+      448,
+      256
+    ],
+    "delay_ms": {
+      "newest_frame_of_a_group": 470.8,
+      "oldest_frame_of_a_group": 823.9
+    },
+    "static_from": 0,
+    "static_outside": "",
+    "compiled": false,
+    "note": "Smallest canvas: 112 tokens per latent. Far below the 480 tier the model was trained at.",
+    "set_prompt_s": 60.56,
+    "frames": 61,
+    "flicker_vs_clip": 9.036,
+    "peak_gb": 13.68
+  },
+  {
+    "name": "t4_2step_w3_352_t4",
+    "group": "t4",
+    "engine": "nano-sim-transfer",
+    "prompt": "A small town of houses and trees on a green hill, daylight, realistic.",
+    "config": {
+      "control": "given",
+      "width": 640,
+      "height": 352,
+      "steps": 2,
+      "window": 3,
+      "merge_control": true,
+      "merge_replay": true,
+      "attn_fold": true
+    },
+    "device": "cuda",
+    "dtype": "torch.float16",
+    "fps": 4.22,
+    "ms_per_4_frames": 947.8,
+    "ms_per_group": {
+      "control_encode": 26.6,
+      "control_and_replay_passes": 449.9,
+      "denoise_passes": 455.5,
+      "decode": 14.0
+    },
+    "passes_per_group": 2,
+    "forwards_per_latent": 2,
+    "token_passes_per_latent": 4,
+    "tokens_per_latent": 220,
+    "context_keys": 1193,
+    "context_slots": 1193,
+    "control_prep_ms_per_4_frames": 0.0,
+    "fps_with_control_prep": 4.22,
+    "token_passes_mean": 4.0,
+    "forwards_mean": 2.0,
+    "changed_fraction_mean": null,
+    "quant": "",
+    "out_size": [
+      640,
+      352
+    ],
+    "delay_ms": {
+      "newest_frame_of_a_group": 947.8,
+      "oldest_frame_of_a_group": 1658.6
+    },
+    "static_from": 0,
+    "static_outside": "",
+    "compiled": false,
+    "note": "640x352, window 3: about 0.45 GiB of keys and values.",
+    "set_prompt_s": 60.2,
+    "frames": 61,
+    "flicker_vs_clip": 17.346,
+    "peak_gb": 13.71
+  },
+  {
+    "name": "t4_2step_352_t4",
+    "group": "t4",
+    "engine": "nano-sim-transfer",
+    "prompt": "A small town of houses and trees on a green hill, daylight, realistic.",
+    "config": {
+      "control": "given",
+      "width": 640,
+      "height": 352,
+      "steps": 2,
+      "merge_control": true,
+      "merge_replay": true,
+      "attn_fold": true
+    },
+    "device": "cuda",
+    "dtype": "torch.float16",
+    "fps": 3.92,
+    "ms_per_4_frames": 1021.1,
+    "ms_per_group": {
+      "control_encode": 23.4,
+      "control_and_replay_passes": 483.7,
+      "denoise_passes": 499.5,
+      "decode": 13.0
+    },
+    "passes_per_group": 2,
+    "forwards_per_latent": 2,
+    "token_passes_per_latent": 4,
+    "tokens_per_latent": 220,
+    "context_keys": 2513,
+    "context_slots": 2513,
+    "control_prep_ms_per_4_frames": 0.0,
+    "fps_with_control_prep": 3.92,
+    "token_passes_mean": 4.0,
+    "forwards_mean": 2.0,
+    "changed_fraction_mean": null,
+    "quant": "",
+    "out_size": [
+      640,
+      352
+    ],
+    "delay_ms": {
+      "newest_frame_of_a_group": 1021.1,
+      "oldest_frame_of_a_group": 1786.9
+    },
+    "static_from": 0,
+    "static_outside": "",
+    "compiled": false,
+    "note": "640x352, window 6: about 1.0 GiB of keys and values. Borderline on 15 GB.",
+    "set_prompt_s": 58.83,
+    "frames": 61,
+    "flicker_vs_clip": 19.188,
+    "peak_gb": 14.26
+  },
+  {
+    "name": "t4_1step_352_t4",
+    "group": "t4",
+    "engine": "nano-sim-transfer",
+    "prompt": "A small town of houses and trees on a green hill, daylight, realistic.",
+    "config": {
+      "control": "given",
+      "width": 640,
+      "height": 352,
+      "steps": 1,
+      "merge_control": true,
+      "merge_replay": true,
+      "attn_fold": true
+    },
+    "device": "cuda",
+    "dtype": "torch.float16",
+    "fps": 5.02,
+    "ms_per_4_frames": 796.3,
+    "ms_per_group": {
+      "control_encode": 26.2,
+      "control_and_replay_passes": 488.1,
+      "denoise_passes": 265.5,
+      "decode": 14.5
+    },
+    "passes_per_group": 1,
+    "forwards_per_latent": 1,
+    "token_passes_per_latent": 3,
+    "tokens_per_latent": 220,
+    "context_keys": 2513,
+    "context_slots": 2513,
+    "control_prep_ms_per_4_frames": 0.0,
+    "fps_with_control_prep": 5.02,
+    "token_passes_mean": 3.0,
+    "forwards_mean": 1.0,
+    "changed_fraction_mean": null,
+    "quant": "",
+    "out_size": [
+      640,
+      352
+    ],
+    "delay_ms": {
+      "newest_frame_of_a_group": 796.3,
+      "oldest_frame_of_a_group": 1393.5
+    },
+    "static_from": 0,
+    "static_outside": "",
+    "compiled": false,
+    "note": "As t4_2step_352 with one step. Picture untested.",
+    "set_prompt_s": 59.99,
+    "frames": 61,
+    "flicker_vs_clip": 15.194,
+    "peak_gb": 14.26
+  },
+  {
+    "name": "t4_4step_352_t4",
+    "group": "t4",
+    "engine": "nano-sim-transfer",
+    "prompt": "A small town of houses and trees on a green hill, daylight, realistic.",
+    "config": {
+      "control": "given",
+      "width": 640,
+      "height": 352,
+      "merge_control": true,
+      "merge_replay": true,
+      "attn_fold": true
+    },
+    "device": "cuda",
+    "dtype": "torch.float16",
+    "fps": 2.64,
+    "ms_per_4_frames": 1512.6,
+    "ms_per_group": {
+      "control_encode": 24.3,
+      "control_and_replay_passes": 486.4,
+      "denoise_passes": 986.9,
+      "decode": 13.3
+    },
+    "passes_per_group": 4,
+    "forwards_per_latent": 4,
+    "token_passes_per_latent": 6,
+    "tokens_per_latent": 220,
+    "context_keys": 2513,
+    "context_slots": 2513,
+    "control_prep_ms_per_4_frames": 0.0,
+    "fps_with_control_prep": 2.64,
+    "token_passes_mean": 6.0,
+    "forwards_mean": 4.0,
+    "changed_fraction_mean": null,
+    "quant": "",
+    "out_size": [
+      640,
+      352
+    ],
+    "delay_ms": {
+      "newest_frame_of_a_group": 1512.6,
+      "oldest_frame_of_a_group": 2647.1
+    },
+    "static_from": 0,
+    "static_outside": "",
+    "compiled": false,
+    "note": "640x352, window 6, 4 steps: the baseline picture at this canvas.",
+    "set_prompt_s": 59.76,
+    "frames": 61,
+    "flicker_vs_clip": 14.782,
+    "peak_gb": 14.26
+  },
+  {
+    "name": "t4_2step_w3_480_t4",
+    "group": "t4",
+    "engine": "nano-sim-transfer",
+    "prompt": "A small town of houses and trees on a green hill, daylight, realistic.",
+    "config": {
+      "control": "given",
+      "steps": 2,
+      "window": 3,
+      "merge_control": true,
+      "merge_replay": true,
+      "attn_fold": true
+    },
+    "device": "cuda",
+    "dtype": "torch.float16",
+    "fps": 2.66,
+    "ms_per_4_frames": 1504.5,
+    "ms_per_group": {
+      "control_encode": 41.2,
+      "control_and_replay_passes": 683.8,
+      "denoise_passes": 757.6,
+      "decode": 19.8
+    },
+    "passes_per_group": 2,
+    "forwards_per_latent": 2,
+    "token_passes_per_latent": 4,
+    "tokens_per_latent": 390,
+    "context_keys": 2043,
+    "context_slots": 2043,
+    "control_prep_ms_per_4_frames": 0.0,
+    "fps_with_control_prep": 2.66,
+    "token_passes_mean": 4.0,
+    "forwards_mean": 2.0,
+    "changed_fraction_mean": null,
+    "quant": "",
+    "out_size": [
+      832,
+      480
+    ],
+    "delay_ms": {
+      "newest_frame_of_a_group": 1504.5,
+      "oldest_frame_of_a_group": 2632.9
+    },
+    "static_from": 0,
+    "static_outside": "",
+    "compiled": false,
+    "note": "832x480, window 3: about 0.8 GiB of keys and values plus the 480p decode. May run out of memory; last on purpose.",
+    "set_prompt_s": 58.84,
+    "frames": 61,
+    "flicker_vs_clip": 8.674,
+    "peak_gb": 14.21
+  }
+]

@@ -1,0 +1,125 @@
+{
+ "what": "bench/sd_sanity.py: each part of the SD-Turbo engine timed alone, then the engine",
+ "dry": false,
+ "models": {
+  "model": "stabilityai/sd-turbo",
+  "controlnet": "thibaud/controlnet-sd21-depth-diffusers",
+  "taesd": "madebyollin/taesd",
+  "depth_model": "depth-anything/Depth-Anything-V2-Small-hf"
+ },
+ "size": 512,
+ "dtype": "torch.float16",
+ "iters": 50,
+ "warmup": 5,
+ "load_s": 25.5,
+ "env": {
+  "torch": "2.15.0+cu132",
+  "python": "3.13.18",
+  "device": "cuda",
+  "cudnn_benchmark": false,
+  "threads": 1,
+  "diffusers": "0.44.0.dev0",
+  "transformers": "5.27.1",
+  "torch_tensorrt": "2.15.0",
+  "tensorrt": "11.4.0.106",
+  "onnx": "not importable (ModuleNotFoundError)",
+  "xformers": "not importable (ModuleNotFoundError)",
+  "gpu": "Tesla T4",
+  "gpu_capability": "7.5",
+  "gpu_memory_gb": 14.6,
+  "cuda": "13.2",
+  "cudnn": 92600,
+  "sdpa_flash_allowed": true,
+  "sdpa_mem_efficient_allowed": true,
+  "sdpa_math_allowed": true,
+  "nvidia_smi_start": {
+   "temperature.gpu": "37",
+   "power.draw": "26.66 W",
+   "power.limit": "70.00 W",
+   "utilization.gpu": "0 %",
+   "memory.used": "3223 MiB",
+   "clocks_throttle_reasons.active": "0x0000000000000000"
+  },
+  "cpu_count": 2,
+  "nvidia_smi_end": {
+   "temperature.gpu": "62",
+   "power.draw": "34.32 W",
+   "power.limit": "70.00 W",
+   "utilization.gpu": "99 %",
+   "memory.used": "5611 MiB",
+   "clocks_throttle_reasons.active": "0x0000000000000004"
+  }
+ },
+ "rows": {
+  "unet": {
+   "ms": 78.74,
+   "mean": 78.872,
+   "min": 77.845,
+   "p95": 79.826,
+   "n": 50,
+   "note": "bare UNet, NCHW, stock attention"
+  },
+  "unet_channels_last": {
+   "ms": 57.827,
+   "mean": 58.039,
+   "min": 56.511,
+   "p95": 60.356,
+   "n": 50
+  },
+  "unet_cudnn_benchmark": {
+   "ms": 61.165,
+   "mean": 62.251,
+   "min": 56.092,
+   "p95": 74.048,
+   "n": 50,
+   "note": "channels_last + cudnn.benchmark"
+  },
+  "unet_again": {
+   "ms": 80.648,
+   "mean": 80.779,
+   "min": 79.468,
+   "p95": 82.805,
+   "n": 50,
+   "note": "the first UNet row again; slower here means the card slowed down during the run"
+  },
+  "unet_tensorrt": {
+   "note": "attention as matmul + softmax",
+   "errors": {},
+   "eager_manual_attention_ms": 98.406,
+   "route": "torch_tensorrt",
+   "build_s": 237.5,
+   "rel_err": 0.0030857031233608723,
+   "ms": 83.409,
+   "mean": 83.367,
+   "min": 82.002,
+   "p95": 84.755,
+   "n": 50
+  }
+ },
+ "shapes": {
+  "latent": [
+   1,
+   4,
+   64,
+   64
+  ],
+  "text": [
+   1,
+   77,
+   1024
+  ],
+  "timestep": 799
+ },
+ "params_million": {
+  "unet": 865.9,
+  "controlnet": 364.2,
+  "taesd": 2.4,
+  "depth": 24.8
+ },
+ "peak_gb": 3.37,
+ "derived": {
+  "channels_last_speedup": 1.362,
+  "tensorrt_speedup_over_eager_nchw": 0.944,
+  "drift_unet_end_over_start": 1.024
+ }
+}
