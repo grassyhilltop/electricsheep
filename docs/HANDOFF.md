@@ -11,6 +11,11 @@ write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number
 * **Latency**: newest-frame-first and no playout timer for one-frame engines (0.54 s to 0.37 s in a delay-proxy test);
   WebRTC data channel (`cosmos_stream/rtc.py`, Connection choice in the studio); `relay/` Cloudflare Worker;
   `cloud/nat_probe.py`. None of it has met a real Colab network yet.
+* **Measured on a T4 (31 Dec, results/round6/)**: SD-Turbo 512 px base 6.6 fps, preset fast 9.0, faster 9.9,
+  faster + compile 11.7; steadiness unchanged, but the presets are softer and follow the camera less closely.
+  Live through the tunnel with the latency fixes: 0.26 s camera to screen (0.70 s before). Colab's NAT is
+  endpoint-independent, so the direct path should work from a normal network; it did not from the test sandbox (no UDP).
+  The Nano speed sweep is still not run (no A100 or L4 to be had).
 * **Speed options**: SD-Turbo presets (`--sd-preset fast|faster`, `--compile`), Nano merged passes and step/size
   options; sweeps in `bench/sweeps/sd_speed*.json` and `transfer_speed*.json`. **Not timed on any GPU**: Colab refused
   every allocation on 31 Dec around 03:40 UTC. A follow-up is scheduled; results go to `results/round6/`.

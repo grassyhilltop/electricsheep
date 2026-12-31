@@ -1,0 +1,325 @@
+[
+  {
+    "name": "base",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {},
+    "device": "cuda",
+    "fps": 6.59,
+    "ms_per_frame": 151.7,
+    "ms": {
+      "encode_and_depth": 23.35,
+      "unet_and_controlnet": 109.22,
+      "decode": 18.16
+    },
+    "ms_p50": 151.7,
+    "ms_p95": 152.7,
+    "warmup_s": 1.9,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 61,
+    "depth_estimates": 61,
+    "psnr_vs_first": null,
+    "frames": 61,
+    "flicker": 1.137,
+    "follow": 0.831,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "depth_every2",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "depth_every": 2
+    },
+    "device": "cuda",
+    "fps": 6.69,
+    "ms_per_frame": 149.5,
+    "ms": {
+      "encode_and_depth": 19.61,
+      "unet_and_controlnet": 110.44,
+      "decode": 18.47
+    },
+    "ms_p50": 149.2,
+    "ms_p95": 153.2,
+    "warmup_s": 0.7,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 61,
+    "depth_estimates": 31,
+    "psnr_vs_first": 30.07,
+    "frames": 61,
+    "flicker": 1.006,
+    "follow": 0.825,
+    "peak_gb": 3.27
+  },
+  {
+    "name": "control_half",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "control_half": true
+    },
+    "device": "cuda",
+    "fps": 6.7,
+    "ms_per_frame": 149.3,
+    "ms": {
+      "encode_and_depth": 24.27,
+      "unet_and_controlnet": 105.26,
+      "decode": 18.82
+    },
+    "ms_p50": 147.9,
+    "ms_p95": 155.0,
+    "warmup_s": 0.7,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 61,
+    "depth_estimates": 61,
+    "psnr_vs_first": 19.44,
+    "frames": 61,
+    "flicker": 0.956,
+    "follow": 0.747,
+    "peak_gb": 3.25
+  },
+  {
+    "name": "control_every2",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "control_every": 2
+    },
+    "device": "cuda",
+    "fps": 7.26,
+    "ms_per_frame": 137.8,
+    "ms": {
+      "encode_and_depth": 20.08,
+      "unet_and_controlnet": 97.95,
+      "decode": 18.77
+    },
+    "ms_p50": 137.5,
+    "ms_p95": 154.2,
+    "warmup_s": 0.7,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 31,
+    "depth_estimates": 31,
+    "psnr_vs_first": 30.15,
+    "frames": 61,
+    "flicker": 1.005,
+    "follow": 0.826,
+    "peak_gb": 3.24
+  },
+  {
+    "name": "fast",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "preset": "fast"
+    },
+    "device": "cuda",
+    "fps": 8.97,
+    "ms_per_frame": 111.4,
+    "ms": {
+      "encode_and_depth": 17.6,
+      "unet_and_controlnet": 78.45,
+      "decode": 14.19
+    },
+    "ms_p50": 112.0,
+    "ms_p95": 113.3,
+    "warmup_s": 0.6,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 61,
+    "depth_estimates": 61,
+    "psnr_vs_first": 18.99,
+    "frames": 61,
+    "flicker": 0.886,
+    "follow": 0.736,
+    "peak_gb": 3.17
+  },
+  {
+    "name": "faster",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "preset": "faster"
+    },
+    "device": "cuda",
+    "fps": 9.87,
+    "ms_per_frame": 101.3,
+    "ms": {
+      "encode_and_depth": 14.57,
+      "unet_and_controlnet": 71.43,
+      "decode": 14.13
+    },
+    "ms_p50": 101.0,
+    "ms_p95": 109.1,
+    "warmup_s": 0.5,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 31,
+    "depth_estimates": 31,
+    "psnr_vs_first": 18.95,
+    "frames": 61,
+    "flicker": 0.85,
+    "follow": 0.735,
+    "peak_gb": 3.17
+  },
+  {
+    "name": "compile_default",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "compile": "default"
+    },
+    "device": "cuda",
+    "fps": 8.16,
+    "ms_per_frame": 122.5,
+    "ms": {
+      "encode_and_depth": 19.33,
+      "unet_and_controlnet": 91.17,
+      "decode": 10.94
+    },
+    "ms_p50": 121.6,
+    "ms_p95": 128.0,
+    "warmup_s": 406.1,
+    "compiled": true,
+    "skipped_frames": 0,
+    "controlnet_passes": 62,
+    "depth_estimates": 61,
+    "psnr_vs_first": 57.49,
+    "frames": 61,
+    "flicker": 1.136,
+    "follow": 0.831,
+    "peak_gb": 3.2
+  },
+  {
+    "name": "faster_compile_default",
+    "group": "speed",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "preset": "faster",
+      "compile": "default"
+    },
+    "device": "cuda",
+    "fps": 11.71,
+    "ms_per_frame": 85.4,
+    "ms": {
+      "encode_and_depth": 14.1,
+      "unet_and_controlnet": 59.22,
+      "decode": 10.68
+    },
+    "ms_p50": 86.4,
+    "ms_p95": 89.5,
+    "warmup_s": 334.0,
+    "compiled": true,
+    "skipped_frames": 0,
+    "controlnet_passes": 32,
+    "depth_estimates": 31,
+    "psnr_vs_first": 18.95,
+    "frames": 61,
+    "flicker": 0.839,
+    "follow": 0.734,
+    "peak_gb": 3.18
+  },
+  {
+    "name": "base_384",
+    "group": "speed_384",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "width": 384,
+      "height": 384
+    },
+    "device": "cuda",
+    "fps": 8.66,
+    "ms_per_frame": 115.5,
+    "ms": {
+      "encode_and_depth": 19.03,
+      "unet_and_controlnet": 84.46,
+      "decode": 11.43
+    },
+    "ms_p50": 112.3,
+    "ms_p95": 125.9,
+    "warmup_s": 0.6,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 61,
+    "depth_estimates": 61,
+    "psnr_vs_first": null,
+    "frames": 61,
+    "flicker": 1.265,
+    "follow": 0.781,
+    "peak_gb": 3.32
+  },
+  {
+    "name": "faster_384",
+    "group": "speed_384",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "preset": "faster",
+      "width": 384,
+      "height": 384
+    },
+    "device": "cuda",
+    "fps": 11.8,
+    "ms_per_frame": 84.8,
+    "ms": {
+      "encode_and_depth": 12.3,
+      "unet_and_controlnet": 63.48,
+      "decode": 8.14
+    },
+    "ms_p50": 85.9,
+    "ms_p95": 114.8,
+    "warmup_s": 0.4,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 31,
+    "depth_estimates": 31,
+    "psnr_vs_first": 16.6,
+    "frames": 61,
+    "flicker": 1.038,
+    "follow": 0.638,
+    "peak_gb": 3.12
+  },
+  {
+    "name": "fast_448x256",
+    "group": "speed_448",
+    "engine": "sd-turbo",
+    "prompt": "3d animated film still, pixar style, soft lighting, expressive, highly detailed render, a person sitting at a desk in a room",
+    "config": {
+      "preset": "fast",
+      "width": 448,
+      "height": 256
+    },
+    "device": "cuda",
+    "fps": 11.8,
+    "ms_per_frame": 84.7,
+    "ms": {
+      "encode_and_depth": 15.82,
+      "unet_and_controlnet": 62.14,
+      "decode": 6.11
+    },
+    "ms_p50": 84.9,
+    "ms_p95": 88.0,
+    "warmup_s": 0.4,
+    "compiled": false,
+    "skipped_frames": 0,
+    "controlnet_passes": 61,
+    "depth_estimates": 61,
+    "psnr_vs_first": null,
+    "frames": 61,
+    "flicker": 0.935,
+    "follow": 0.762,
+    "peak_gb": 3.1
+  }
+]

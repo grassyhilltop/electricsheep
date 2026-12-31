@@ -1,0 +1,39 @@
+{
+ "input": "bench/clips/webcam_person.mp4",
+ "frames": 121,
+ "size": [
+  512,
+  512
+ ],
+ "valid_fraction": 0.981,
+ "videos": {
+  "(the input itself)": {
+   "warp_error": 1.321,
+   "flicker": 1.0
+  },
+  "base": {
+   "warp_error": 3.062,
+   "flicker": 1.119
+  },
+  "control_half": {
+   "warp_error": 3.103,
+   "flicker": 0.927
+  },
+  "control_every2": {
+   "warp_error": 3.512,
+   "flicker": 0.997
+  },
+  "fast": {
+   "warp_error": 2.858,
+   "flicker": 0.854
+  },
+  "faster": {
+   "warp_error": 2.934,
+   "flicker": 0.82
+  },
+  "faster_compile_default": {
+   "warp_error": 2.929,
+   "flicker": 0.819
+  }
+ }
+}

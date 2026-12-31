@@ -1,0 +1,35 @@
+{
+ "colab_nat_probe_t4_vm": "Same public address and port from four STUN servers: endpoint-independent mapping, so the direct WebRTC path should work with STUN alone unless the browser's network blocks UDP.",
+ "live_sd_turbo_t4_gradio_tunnel_faster_preset": {
+  "fps_on_screen": 9.0,
+  "model_fps": 11.2,
+  "camera_to_screen_s": 0.26,
+  "tunnel_ms": 94,
+  "before_the_latency_fixes_same_setup": {
+   "camera_to_screen_s": 0.7,
+   "model_fps": 6.0
+  },
+  "path": "tunnel: the direct path did not come up from the test machine, whose network does not pass UDP"
+ },
+ "sd_turbo_512_t4_fps": {
+  "base": 6.59,
+  "depth_every2": 6.69,
+  "control_half": 6.7,
+  "control_every2": 7.26,
+  "fast": 8.97,
+  "faster": 9.87,
+  "compile": 8.16,
+  "faster+compile": 11.71,
+  "base_384": 8.66,
+  "faster_384": 11.8,
+  "fast_448x256": 11.8
+ },
+ "warp_error": {
+  "base": 3.06,
+  "fast": 2.86,
+  "faster": 2.93,
+  "faster+compile": 2.93
+ },
+ "picture": "the presets are steadier but softer and follow the camera less closely than base (docs/media/sd_speed_presets.jpg: camera, base, fast, faster, faster+compile)",
+ "nano_speed_sweep": "not run: Colab refused A100 and L4 on 31 Dec at 03:40 and 04:55 UTC"
+}
