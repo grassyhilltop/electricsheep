@@ -3,6 +3,23 @@
 Updated 25 Dec 2026, about 2:40 am US Eastern, after round three. Read this first; `docs/index.html` is the public
 write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number (`results/round2/README.md` maps the files).
 
+## Round six in short (31 Dec)
+
+* **Mac setup** rewritten (`mac/env.zsh`): Python 3.11 to 3.13 only, half-made `.venv` rebuilt. New launchers
+  `Electric-Sheep-Agent.command`, `LLM-Server.command`. Core ML backend `cosmos_stream/sd_coreml.py` (`BACKEND=coreml`),
+  never run on a Mac. `docs/MAC_TESTING.md` is current.
+* **Latency**: newest-frame-first and no playout timer for one-frame engines (0.54 s to 0.37 s in a delay-proxy test);
+  WebRTC data channel (`cosmos_stream/rtc.py`, Connection choice in the studio); `relay/` Cloudflare Worker;
+  `cloud/nat_probe.py`. None of it has met a real Colab network yet.
+* **Speed options**: SD-Turbo presets (`--sd-preset fast|faster`, `--compile`), Nano merged passes and step/size
+  options; sweeps in `bench/sweeps/sd_speed*.json` and `transfer_speed*.json`. **Not timed on any GPU**: Colab refused
+  every allocation on 31 Dec around 03:40 UTC. A follow-up is scheduled; results go to `results/round6/`.
+* **Scene agent code mode**: `docs/scene_kit.js`, `scene_host.js`, `scene_sandbox.*`, `scene_code_examples.js`; model
+  code runs in a sandboxed frame inside a worker. Tested with a stand-in model only.
+* **Research**: `docs/LLM_SPEED.md`, `docs/LLM_COMMUNITY.md`, `docs/LLM_MODELS.md` (sources re-checked by a second
+  reader; pages were read through a summarising fetch, so re-read numbers before quoting).
+* The owner has shelved Cosmos3-Edge; work targets SD-Turbo and Nano.
+
 ## Round five in short (30 Dec)
 
 * **Colab link.** Cloudflare quick tunnels register in 4 s but their DNS name can take up to 20 minutes (cloudflared

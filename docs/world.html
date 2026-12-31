@@ -15,6 +15,12 @@ if (q.get('spec')) {                                  // a built-in scene spec b
   const spec = BUILTIN_SPECS[q.get('spec')];
   if (spec) world.setSpec(spec); else document.title = 'No scene spec called ' + q.get('spec');
 }
+if (q.get('code')) {                                  // a built-in scene written as code: catch, village, aquarium, soundcity. It runs in the sandbox.
+  const { BUILTIN_CODE, STARTER_PARTS } = await import('./scene_code_examples.js');
+  const b = BUILTIN_CODE[q.get('code')];
+  if (b) { world.attachInput(canvas); const r = await world.setCode(b.code, { parts: STARTER_PARTS, name: b.name, caption: b.caption }); if (!r.ok) document.title = 'The scene code did not run: ' + r.error; }
+  else document.title = 'No code scene called ' + q.get('code');
+}
 window.world = world;
 window.renderWorld = t => world.render(t);            // deterministic stepping for recording
 if (!q.get('manual')) { const t0 = performance.now(); (function loop() { world.render((performance.now() - t0) / 1000); requestAnimationFrame(loop); })(); }

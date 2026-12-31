@@ -4,6 +4,9 @@
 //   world.scenes (names);  world.setScene(name);  world.audio = { level, bass, mid, treble, beat, beatCount, hue, pitchConfidence }
 //   world.setSpec(spec) builds the scene "custom" from a JSON scene spec (see normalizeSpec below) and shows it;
 //   world.spec is the spec as the world understood it (clamped, defaults filled in), world.specInfo counts what was built.
+// A scene can also be code: world.setCode(source) runs JavaScript that a language model or a person wrote, inside a
+// sandbox (scene_host.js, scene_sandbox.html, scene_kit.js), never in this page. The sandbox draws colour and depth
+// and world.render() paints them here, so everything after this file is the same for both kinds. See "scenes as code".
 // "room" is a fixed room with a few moving things. The other scenes are abstract and follow world.audio; with no
 // sound they still move slowly, so each works as a source by itself.
 import * as THREE from './vendor/three.module.min.js';
@@ -574,7 +577,62 @@ export function createWorld(canvas, { width = 640, height = 352 } = {}) {
   }
 
   let curSpec = normalizeSpec(DEFAULT_SPEC).spec;
-  const builders = { room: buildRoom, orbs: buildOrbs, tunnel: buildTunnel, bars: buildBars, ribbons: buildRibbons, kaleido: buildKaleido, custom: () => buildCustom(curSpec) };
+  let specView = null;                              // the scene built from curSpec; kept while scene code is showing, to go back to
+  const builders = { room: buildRoom, orbs: buildOrbs, tunnel: buildTunnel, bars: buildBars, ribbons: buildRibbons, kaleido: buildKaleido, custom: () => (specView = specView || buildCustom(curSpec)) };
+
+  /* ---- scenes as code ----
+     The "custom" scene is either built from a spec (above) or drawn by scene code in the sandbox. For code, this
+     file only paints the pictures the sandbox sends: one bitmap, colour on the left and depth on the right. The
+     sandbox gets one tick per colour picture asked for here, with the time, the sound's numbers and the input. */
+  let host = null, hostP = null, codeNow = '', codeParts = {}, codeBefore = null, codeTurn = 0, shownSeq = -1;
+  const pic = { tex: null, tex2: null, scene: null, cam: null, mat: null };
+  const codeView = { isCode: true, dispose() {}, scene: null, camera: null };
+  const input = { x: 0, y: 0, down: false, keys: {}, events: [] };
+  function paintCode(depth) {
+    const f = host && host.latest;
+    if (!f) { renderer.setClearColor(0x000000, 1); renderer.clear(); return; }
+    if (!pic.scene) {
+      pic.scene = new THREE.Scene(); pic.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const tex = () => { const t = new THREE.Texture(); t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; return t; };
+      pic.tex = tex(); pic.tex2 = tex();
+      /* The picture goes through as it is: no colour conversion, so the depth greys arrive unchanged. */
+      pic.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: pic.tex }, uOff: { value: 0 }, uScale: { value: 0.5 } }, depthTest: false, depthWrite: false,
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: 'uniform sampler2D map; uniform float uOff; uniform float uScale; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(map, vec2(uOff + vUv.x * uScale, 1.0 - vUv.y)).rgb, 1.0); }' });
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pic.mat); quad.frustumCulled = false; pic.scene.add(quad);
+    }
+    if (f.seq !== shownSeq) {
+      shownSeq = f.seq;
+      if (f.bitmap) { pic.tex.image = f.bitmap; pic.tex.needsUpdate = true; } else { pic.tex.image = f.colour; pic.tex.needsUpdate = true; pic.tex2.image = f.depth; pic.tex2.needsUpdate = true; }
+    }
+    const u = pic.mat.uniforms;
+    if (f.bitmap) { u.map.value = pic.tex; u.uScale.value = 0.5; u.uOff.value = depth ? 0.5 : 0; } else { u.map.value = depth ? pic.tex2 : pic.tex; u.uScale.value = 1; u.uOff.value = 0; }
+    renderer.render(pic.scene, pic.cam);
+  }
+  const say = ev => { if (typeof world.onCode === 'function') { try { world.onCode(ev); } catch (e) { /* the page's own business */ } } };
+  /* The sandbox was ended by the watchdog while its scene was showing: go back to what was there before it. */
+  const toSpec = () => { codeNow = ''; codeParts = {}; built.custom = specView || (specView = buildCustom(curSpec)); if (cur === codeView) world.setScene('custom'); };
+  /* The browser took the 3D context away (out of graphics memory, a driver reset). three.js brings this canvas back
+     by itself. Scene code that was running may be the cause, so it is stopped and the scene from a description shows. */
+  canvas.addEventListener('webglcontextlost', () => {
+    if (!host || !codeNow) return;
+    codeTurn++; codeBefore = null; host.dispose(); toSpec();
+    say({ type: 'hung', text: 'The browser dropped the 3D pictures (out of graphics memory?). The scene code was stopped. The last scene built from a description is back.', restored: 'spec' });
+  });
+  async function afterHang(ev) {
+    const turn = ++codeTurn, back = codeBefore; codeBefore = null;
+    let restored = 'spec';
+    if (back && back.code) {
+      const r = await host.run(back.code, back.parts).catch(() => ({ ok: false }));
+      if (turn !== codeTurn) return;
+      if (r.ok) { codeNow = back.code; codeParts = back.parts; world.codeInfo = { ...r, name: back.name, caption: back.caption }; restored = 'code'; } else toSpec();
+    } else toSpec();
+    say({ type: 'hung', text: ev.text + (restored === 'code' ? ' The scene before it is back.' : ' The last scene built from a description is back.'), restored });
+  }
+  function ensureHost() {
+    return hostP || (hostP = import('./scene_host.js').then(m => (host = m.createCodeHost({ width, height, ...(world.codeOptions || {}),
+      onEvent: ev => { if (ev.type === 'hung') afterHang(ev); else say(ev); } }))).catch(e => { hostP = null; throw e; }));
+  }
   const built = {};
   const st = { hue: 200, kick: 0, beatSeen: 0, last: null };
   let cur = null;
@@ -592,9 +650,9 @@ export function createWorld(canvas, { width = 640, height = 352 } = {}) {
     /* Build the "custom" scene from a spec and show it. Whatever the spec holds, this does not throw: see
        normalizeSpec. Returns { spec, notes, entries, meshes }. */
     setSpec(spec) {
-      const r = normalizeSpec(spec), old = built.custom;
+      const r = normalizeSpec(spec), old = specView;
       const b = buildCustom(r.spec);              // built first: if it fails, the scene and world.spec stay as they were
-      curSpec = r.spec; built.custom = b;
+      curSpec = r.spec; built.custom = specView = b; codeNow = ''; codeParts = {}; codeBefore = null; codeTurn++;
       if (old) old.dispose();
       world.setScene('custom');
       const entries = list => list.reduce((n, e) => n + 1 + (e.group ? entries(e.group) : 0), 0);
@@ -603,7 +661,67 @@ export function createWorld(canvas, { width = 640, height = 352 } = {}) {
     },
     get spec() { return curSpec; },
     specInfo: { entries: 0, meshes: 0 },
+    /* Run scene code in the sandbox and show it as the "custom" scene. parts: named components the code may call,
+       { name: source }. Resolves with { ok, error, notes, info: { shapes, triangles }, defs, used, keys, pointer };
+       it does not throw for bad code. When the code fails, the scene that was showing stays (if the sandbox had to be
+       ended, the scene before is started again and the result says restored: true). A newer setCode or setSpec
+       makes an older setCode resolve with superseded: true and changes nothing. show: false puts the code in the
+       "custom" place without switching to it (for an undo that goes back to another scene). */
+    async setCode(source, { parts = {}, name = '', caption = '', show = true } = {}) {
+      const turn = ++codeTurn, src = String(source == null ? '' : source);
+      const before = { code: codeNow, parts: codeParts, name: world.codeInfo.name, caption: world.codeInfo.caption };
+      if (!src.trim()) return { ok: false, error: 'There is no code.' };
+      await ensureHost();
+      let r = await host.run(src, parts);
+      if (turn !== codeTurn) return { ok: false, superseded: true, error: 'A newer scene took its place.' };
+      if (r.ok) {
+        codeNow = src; codeParts = parts; codeBefore = before; built.custom = codeView;
+        world.codeInfo = { ...r, name, caption };
+        if (show || world.sceneName === 'custom') world.setScene('custom');
+        return r;
+      }
+      if (r.hung && before.code) {                // the sandbox is gone, and with it the scene that was showing: start that one again
+        const back = await host.run(before.code, before.parts).catch(() => ({ ok: false }));
+        if (turn !== codeTurn) return r;
+        if (back.ok) r = { ...r, restored: true }; else { codeNow = ''; built.custom = specView || (specView = buildCustom(curSpec)); if (cur === codeView) world.setScene('custom'); }
+      }
+      return r;
+    },
+    /* The code of the scene in the "custom" place, or '' when that scene is built from a spec. */
+    get code() { return codeNow; },
+    get kind() { return cur === codeView ? 'code' : world.sceneName === 'custom' ? 'spec' : 'builtin'; },
+    codeInfo: { name: '', caption: '' },
+    codeOptions: null,                            // { mode: 'sbs' | 'two', worker: false, watchdogMs } for tests; set before the first setCode
+    onCode: null,                                 // called with { type: 'error' | 'hung' | 'say', text }: scene code failed later, was stopped, or said something (K.say)
+    codeStats() { return host ? { ...host.measure(), ...(host.info || {}) } : null; },
+    /* What a game needs: where the pointer is over the picture (x and y from -1 to 1, y up), whether it is pressed,
+       and the arrow keys, W A S D, space and enter. Other keys are never sent to scene code.
+       attachInput(element) listens on that element for the pointer and on the window for the keys, and returns a
+       function that stops it. Keys are only taken while scene code that asked for them is showing and nobody types. */
+    input,
+    key(name, down) { const k = String(name); if (down && !input.keys[k] && input.events.length < 16) input.events.push({ type: 'key', name: k }); input.keys[k] = !!down; },
+    pointer(x, y, down) { if (Number.isFinite(x)) input.x = clamp(x, -1, 1); if (Number.isFinite(y)) input.y = clamp(y, -1, 1); if (down !== undefined) { if (down && !input.down && input.events.length < 16) input.events.push({ type: 'click' }); input.down = !!down; } },
+    attachInput(el, keyTarget = window) {
+      const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'space', Spacebar: 'space', Enter: 'enter', w: 'w', a: 'a', s: 's', d: 'd', W: 'w', A: 'a', S: 's', D: 'd' };
+      /* a field someone types in keeps every key; a button that has the focus keeps space and enter, which press it */
+      const typing = (n, k) => !!n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName || '') || n.isContentEditable || (n.tagName === 'BUTTON' && (k === 'space' || k === 'enter')));
+      const move = e => { const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0) world.pointer(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2); };
+      const downEv = e => { move(e); world.pointer(undefined, undefined, true); }, upEv = () => world.pointer(undefined, undefined, false);
+      const wants = () => cur === codeView && world.codeInfo.keys;
+      const kd = e => { const k = KEYS[e.key]; if (!k || !wants() || e.ctrlKey || e.altKey || e.metaKey || typing(e.target, k) || typing(document.activeElement, k)) return; if (k !== 'enter') e.preventDefault(); if (!e.repeat) world.key(k, true); };
+      const ku = e => { const k = KEYS[e.key]; if (k) world.key(k, false); };
+      const blur = () => { for (const k in input.keys) input.keys[k] = false; input.down = false; };
+      el.addEventListener('pointermove', move); el.addEventListener('pointerdown', downEv); addEventListener('pointerup', upEv);
+      keyTarget.addEventListener('keydown', kd); keyTarget.addEventListener('keyup', ku); addEventListener('blur', blur);
+      return () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerdown', downEv); removeEventListener('pointerup', upEv); keyTarget.removeEventListener('keydown', kd); keyTarget.removeEventListener('keyup', ku); removeEventListener('blur', blur); };
+    },
     render(t) {
+      if (cur === codeView) {
+        /* One tick per colour picture. The depth picture that follows is the other half of the same bitmap, so the
+           two always show the same instant. */
+        if (!world.depth && host.tick(t, world.audio, { x: input.x, y: input.y, down: input.down, keys: { ...input.keys }, events: input.events })) input.events = [];
+        paintCode(world.depth); return;
+      }
       const a = world.audio;
       /* Things move by the time since the last call. The page renders colour and then depth at the same time: the
          second call has dt = 0, so both pictures show the same instant. A long gap (a hidden tab) is cut short. */

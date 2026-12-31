@@ -94,6 +94,7 @@
       <div class="row"><input id="agName" type="text" maxlength="40" placeholder="name to save under" aria-label="Name to save the scene under" autocomplete="off">
         <button id="agSave" type="button">Save</button><button id="agDelete" type="button" disabled>Delete</button><button id="agUndo" type="button" disabled>Undo</button></div>
       <label>What should change <textarea id="agText" rows="2" maxlength="600" placeholder="make this a beach at sunset"></textarea></label>
+      <label>Answer as <select id="agMode"><option value="auto">Auto: code when the request is about movement, rules or a game</option><option value="json">A description (JSON)</option><option value="code">Code</option></select></label>
       <div class="row"><button id="agSend" type="button" class="primary">Send</button>
         <button id="agTalk" type="button" aria-pressed="false" title="Your browser turns speech into text and may use an online service for it.">Talk</button>
         <span class="hint" id="agKey">or hold <kbd>B</kbd> and talk</span></div>
@@ -1223,9 +1224,11 @@ function agentRows() {
 }
 function agentInit() {
   if (!AG.ready) {
-    AG.ready = Promise.all([ensureWorld(), import('./world.js'), import('./scene_agent.js'), import('./scenes.js')]).then(([w, wm, am, sm]) => {
-      AG.mod = am; AG.specs = sm.BUILTIN_SPECS; AG.order = sm.BUILTIN_ORDER; AG.normalize = wm.normalizeSpec;
-      AG.agent = am.createAgent({ normalize: wm.normalizeSpec, builtins: sm.BUILTIN_SPECS });
+    AG.ready = Promise.all([ensureWorld(), import('./world.js'), import('./scene_agent.js'), import('./scenes.js'), import('./scene_code_examples.js')]).then(([w, wm, am, sm, cm]) => {
+      AG.mod = am; AG.specs = { ...sm.BUILTIN_SPECS, ...cm.BUILTIN_CODE }; AG.order = [...sm.BUILTIN_ORDER, ...cm.BUILTIN_CODE_ORDER]; AG.normalize = wm.normalizeSpec;
+      AG.lib = am.createLibrary({ load: () => agStore.get('esheep_parts', {}), save: v => agStore.set('esheep_parts', v), starter: cm.STARTER_PARTS });
+      AG.agent = am.createAgent({ normalize: wm.normalizeSpec, builtins: sm.BUILTIN_SPECS, run: (code, o) => w.setCode(code, o), library: AG.lib });
+      w.attachInput($('cin')); w.onCode = ev => agentSay((ev.type === 'say' ? 'The scene says: ' : '') + ev.text, true, ev.type !== 'say');
       const saved = agStore.get('esheep_scenes', {}); AG.saved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
       agentBooks(); agentPaint();
     });
@@ -1256,9 +1259,20 @@ function agentCaption(c) {
   $('scene').value = c.slice(0, 600);
   if (S.connected) applyConfig(); else { S.sceneDirty = true; AG.captionWaits = true; }      // sent when the connection is there
 }
+/* A scene is a spec or code ({ name, caption, code, parts }). Code runs in the sandbox, so showing it takes a moment. */
+const agentSnap = () => ({ scene: $('sceneSel').value, spec: S.world.spec, code: S.world.code, parts: S.world.code ? AG.lib.pick(S.world.codeInfo.used) : null, name: S.world.codeInfo.name, caption: S.world.codeInfo.caption, cur: AG.cur, applied: AG.applied });
+const agentPushUndo = u => { AG.undo.push(u); if (AG.undo.length > 20) AG.undo.shift(); };
+function agentCodeShown(caption, id) { AG.cur = id; AG.applied = true; $('sceneSel').value = 'custom'; agentBooks(); agentCaption(caption); if (sceneInUse()) newKeyframe(); }
+async function agentShowCode(sc, id = '') {
+  const turn = AG.turn, r = await S.world.setCode(sc.code, { parts: { ...AG.lib.all(), ...(sc.parts || {}) }, name: sc.name, caption: sc.caption });
+  if (turn !== AG.turn || r.superseded) return;
+  if (!r.ok) { agentSay(`"${sc.name}" did not run: ${r.error} The scene was kept.`, true, true); return; }
+  agentCodeShown(sc.caption, id); agentSay(`${sc.name}: code, ${r.info.shapes} shapes.` + (r.keys ? ' It uses the arrow keys.' : '') + r.notes.map(n => ' · ' + n).join(''));
+}
 function agentApply(spec, id = '', undo = true) {
   const w = S.world;
-  if (undo) { AG.undo.push({ scene: $('sceneSel').value, spec: w.spec, cur: AG.cur, applied: AG.applied }); if (AG.undo.length > 20) AG.undo.shift(); }
+  if (undo) agentPushUndo(agentSnap());
+  if (AG.mod.isCodeScene(spec)) { agentShowCode(spec, id); return { code: true, spec: {}, notes: [], entries: 0, meshes: 0 }; }
   const r = w.setSpec(spec); AG.cur = id; AG.applied = true; $('sceneSel').value = 'custom';
   agentBooks(); agentCaption(r.spec.caption);
   if (sceneInUse()) newKeyframe();                  // a new world: the model starts its look again from it
@@ -1268,7 +1282,7 @@ async function agentShow() {                        // "Built from words" was ch
   try { await agentInit(); } catch (e) { return; }
   if ($('sceneSel').value !== 'custom') return;
   if (!AG.applied) { const b = agentList()[0]; agentApply(b.spec, b.id, false); return; }
-  S.world.setScene('custom'); agentBooks(); agentCaption(S.world.spec.caption); if (sceneInUse()) newKeyframe();
+  S.world.setScene('custom'); agentBooks(); agentCaption(S.world.code ? S.world.codeInfo.caption : S.world.spec.caption); if (sceneInUse()) newKeyframe();
 }
 /* A bookmark, an undo or an import ends a request that is still out: its late answer must not replace what was just chosen. */
 function agentCancel() { AG.turn++; if (AG.agent) AG.agent.abort(); clearInterval(AG.tick); }
@@ -1276,23 +1290,25 @@ function agentPick(i) {
   const b = agentList()[i]; if (!b) return false;
   agentCancel();
   const r = agentApply(b.spec, b.id);
-  agentSay(`Bookmark ${i + 1}: ${b.name}. ${r.entries} objects, ${r.meshes} shapes.`);
+  if (!r.code) agentSay(`Bookmark ${i + 1}: ${b.name}. ${r.entries} objects, ${r.meshes} shapes.`);
   return true;
 }
 function agentUndo() {
   agentCancel();
   const u = AG.undo.pop();
   if (!u) { agentSay('Nothing to undo.'); return; }
-  S.world.setSpec(u.spec); AG.cur = u.cur; AG.applied = u.applied;
-  if (u.scene !== 'custom') { S.world.setScene(u.scene); $('sceneSel').value = u.scene; } else { $('sceneSel').value = 'custom'; agentCaption(u.spec.caption); }
+  if (u.code) S.world.setCode(u.code, { parts: { ...AG.lib.all(), ...(u.parts || {}) }, name: u.name, caption: u.caption, show: u.scene === 'custom' }); else S.world.setSpec(u.spec);
+  AG.cur = u.cur; AG.applied = u.applied;
+  if (u.scene !== 'custom') { S.world.setScene(u.scene); $('sceneSel').value = u.scene; } else { $('sceneSel').value = 'custom'; agentCaption(u.code ? u.caption : u.spec.caption); }
   agentBooks(); if (sceneInUse()) newKeyframe();
   agentSay('Undone.');
 }
 function agentSave(name) {
   if ($('sceneSel').value !== 'custom') { agentSay('Only a scene built from words can be saved. Pick a bookmark or ask for a scene first.', true, true); return; }
-  const spec = S.world.spec; name = String(name || $('agName').value || spec.name || 'my scene').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const spec = S.world.spec, w = S.world; name = String(name || $('agName').value || (w.code ? w.codeInfo.name : spec.name) || 'my scene').replace(/\s+/g, ' ').trim().slice(0, 40);
   if (!(name in AG.saved) && Object.keys(AG.saved).length >= 40) { agentSay('40 saved scenes is the most. Delete one first.', true, true); return; }
-  AG.saved[name] = { ...spec, name };
+  if (w.code) w.codeInfo.name = name;
+  AG.saved[name] = w.code ? AG.mod.codeScene({ code: w.code, name, caption: w.codeInfo.caption, parts: AG.lib.pick(w.codeInfo.used) }) : { ...spec, name };
   const kept = agStore.set('esheep_scenes', AG.saved);
   AG.cur = 's:' + name; $('agName').value = ''; agentBooks();
   agentSay(kept ? `Saved as "${name}" in this browser.` : `Saved as "${name}" for now, but the browser did not store it: it will be gone when the page closes.`, true, !kept);
@@ -1308,17 +1324,18 @@ function specText(spec) {                           // one object per line: easy
 }
 async function agentExport() {
   try { await agentInit(); } catch (e) { return; }
-  $('agJson').value = specText(S.world.spec); $('agJsonBox').open = true;
+  $('agJson').value = S.world.code ? AG.mod.exportScene({ code: S.world.code, name: S.world.codeInfo.name, caption: S.world.codeInfo.caption, parts: AG.lib.pick(S.world.codeInfo.used) }) : specText(S.world.spec); $('agJsonBox').open = true;
   let copied = false; try { await navigator.clipboard.writeText($('agJson').value); copied = true; } catch (e) { /* no clipboard here: the text is in the box */ }
   agentSay('The scene is in the box below as text' + (copied ? ', and copied.' : '. Select it and copy.'));
 }
 async function agentImport() {
   try { await agentInit(); } catch (e) { return; }
   let v;
-  try { v = AG.mod.extractSpec($('agJson').value); if (!AG.normalize(v).spec.objects.length) throw new Error('The scene has no usable objects.'); }
+  try { v = AG.mod.importScene($('agJson').value); if (v.kind === 'json' && !AG.normalize(v.value).spec.objects.length) throw new Error('The scene has no usable objects.'); }
   catch (e) { agentSay('That text could not be used: ' + e.message + ' The scene was kept.', true, true); return; }
   agentCancel();
-  const r = agentApply(v);
+  if (v.kind === 'code') { agentPushUndo(agentSnap()); agentShowCode(v.scene); return; }
+  const r = agentApply(v.value);
   agentSay(`Imported: ${r.entries} objects, ${r.meshes} shapes.` + r.notes.map(n => ' It was ' + n + '.').join(''));
 }
 
@@ -1337,7 +1354,7 @@ function agentTarget() {
 }
 function agentPaint() {
   const typed = $('agUrl').value.trim(), llm = S.connected && S.info && S.info.llm;
-  $('agModelHint').textContent = typed.toLowerCase() === 'demo' ? 'Demo: no model. It answers from a few words: ' + (AG.mod ? AG.mod.DEMO_WORDS : 'city, beach, forest…') + '.'
+  $('agModelHint').textContent = typed.toLowerCase() === 'demo' ? 'Demo: no model. It answers from a few words: ' + (AG.mod ? AG.mod.DEMO_WORDS + '. As code: ' + AG.mod.DEMO_CODE_WORDS : 'city, beach, forest…') + '.'
     : typed ? 'Requests go straight from this page to that address.'
     : llm ? `Using the model server's language model: ${llm.model || 'unnamed'}${llm.kind === 'local' ? ', which the server runs itself' : ''}${llm.state === 'loading' ? '. It is still loading' : llm.state === 'error' ? '. It did not load: see the server\'s output' : ''}. Type an address to use another.`
     : 'No language model yet. Type an address, or the word demo to try without one. A model server started with --llm-url or --llm-model offers its own here.';
@@ -1365,9 +1382,15 @@ async function agentRequest(said, heard) {
   const ticking = () => agentSay(`${head} · thinking… ${Math.round((performance.now() - t0) / 1000)} s`, true);
   ticking(); AG.tick = setInterval(ticking, 500);
   try {
-    const r = await AG.agent.ask({ text, spec: S.world.spec, base: to.base, model: to.model, key: to.key, maxTokens: max, serverCap: to.most > 0 && max === to.most });
+    const was = agentSnap();
+    const r = await AG.agent.ask({ text, spec: S.world.spec, code: $('sceneSel').value === 'custom' ? S.world.code : '', mode: $('agMode').value, base: to.base, model: to.model, key: to.key, maxTokens: max, serverCap: to.most > 0 && max === to.most });
     if (my !== AG.turn) return;                     // a newer request took over
     clearInterval(AG.tick); $('agRaw').textContent = r.raw || 'Nothing.';
+    if (r.kind === 'code') {                        // already showing: running it in the sandbox is how it was checked
+      agentPushUndo(was); agentCodeShown(r.caption, '');
+      agentSay(`${head} · done in ${r.stats.seconds.toFixed(1)} s` + (r.stats.output_tokens ? ` · ${r.stats.output_tokens} tokens` : '') + (r.stats.tries > 1 ? ' · on the second try' : '') + ` · code, ${r.info.shapes} shapes` + (r.keys ? ' · uses the arrow keys' : '') + r.notes.map(n => ' · ' + n).join(''), true);
+      return;
+    }
     const b = agentApply(r.spec), st = r.stats;
     agentSay(`${head} · done in ${st.seconds.toFixed(1)} s` + (st.output_tokens ? ` · ${st.output_tokens} tokens, ${st.tokens_per_s.toFixed(0)} a second` : '') + (st.tries > 1 ? ' · on the second try' : '') +
       ` · ${b.entries} objects, ${b.meshes} shapes` + [...new Set([...r.notes, ...b.notes])].map(n => ' · ' + n).join(''), true);

@@ -32,6 +32,13 @@ of the 3D scene, the page rebuilds it, and the diffusion model paints it. 4 to 6
 "Make this a beach at sunset with palm trees", "add a lighthouse and make it night", "turn it into a city with tall
 towers and a river". The scenes a 2 B model builds are crude; no model-written code is ever run.
 
+**Or let it write code.** For movement, rules and small games the model writes short JavaScript against a kit of
+ready-made parts. The code runs in an isolated frame (no access to the page, the camera, the token or the network) and
+only hands pictures back. Four built-in examples: a catch game, a village with a day-night cycle, an aquarium whose
+fish avoid the pointer, a city that pulses with sound. Not yet tried with a real language model.
+
+![Four code scenes, colour beside depth](docs/media/code_scenes.png)
+
 ## What you can do in the studio
 
 * **Sources:** camera, six 3D scenes (a room and five abstract ones), a demo clip, a video file; the camera and a scene can be blended.
