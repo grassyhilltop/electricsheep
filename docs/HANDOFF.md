@@ -22,6 +22,8 @@ write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number
 
 * 31 Dec, 08:15 UTC: another try for an A100 and an L4 for the Nano sweeps was refused by Colab. The hourly continuation keeps trying until about 11:40 UTC.
 
+* 31 Dec, 11:35 UTC: Colab refused an A100 and an L4 on every hourly try (08:15 to 11:35 UTC). The hourly continuation is now off. The Nano sweeps are still to run.
+
 ## Round six in short (31 Dec)
 
 * **Mac setup** rewritten (`mac/env.zsh`): Python 3.11 to 3.13 only, half-made `.venv` rebuilt. New launchers
