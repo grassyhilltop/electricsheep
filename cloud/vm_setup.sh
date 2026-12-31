@@ -41,7 +41,7 @@ print("taehv ok")
 PY
 case "${SETUP_MODEL:-edge}" in
   sd)   log "engine sd: SD-Turbo, its depth ControlNet, TAESD and Depth Anything V2 Small are in the Hugging Face cache:"
-        du -sh /root/.cache/huggingface/hub/models--* 2>/dev/null | sed "s#/root/.cache/huggingface/hub/models--##" >> "$OUT/status.log" ;;
+        du -shL /root/.cache/huggingface/hub/models--* 2>/dev/null | sed "s#/root/.cache/huggingface/hub/models--##" >> "$OUT/status.log" ;;
   nano) log "engine nano: Cosmos3-Nano-Sim-Transfer:"; du -sh /content/models/Cosmos3-Nano-Sim-Transfer >> "$OUT/status.log" 2>&1 ;;
   *)    log "engine torch: Cosmos3-Edge:"; du -sh /content/models/Cosmos3-Edge /content/models/taehv >> "$OUT/status.log" 2>&1 ;;
 esac
