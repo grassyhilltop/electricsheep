@@ -8,6 +8,118 @@ from the round 6 timings; every statement about how it looks is reasoning. The n
 `results/round6/sd_speed_t4.json` (T4, 512x512, fp16, one pass per frame). The survey of softer control is in
 `docs/CONTROL.md`; this file says what of it is now in the engine.
 
+## 0. What each mode does
+
+Added 31 Dec 2026, after the T4 run of that day. The numbers here are measured: `results/round7/sd_speed2_t4.json`,
+a Colab T4, 512 px, fp16, a recorded webcam clip of 61 frames, one model pass per frame. The base run was repeated
+at the start of each group and came out between 5.9 and 6.4 frames a second; each option is compared with the base
+of its own group. "Sharpness" is the output's mean edge strength divided by the camera's (base: 0.80). "Follow" is
+how well the output's brightness tracks the camera's (base: 0.83). Nothing here has been judged on a second clip.
+
+**Base.** Every camera frame goes through the whole chain: depth estimate, TAESD encode, ControlNet, UNet, TAESD
+decode. 155 ms a frame, 6.4 fps.
+
+**Fast** (7.9 fps). The same picture as base, to three digits in every measure. Three changes:
+
+| option | what it does | cost |
+|---|---|---|
+| `channels_last` | stores the picture tensors in the order the GPU's convolutions prefer | none |
+| `bank_kv` | the memory keeps each layer's finished keys and values of earlier frames, not the raw features that would have to be projected again every frame | none |
+| `skip_similar=0.02` | if no 16-pixel block of the camera frame changed, the last output is sent again without a model pass | none; it never fired in the test clip (0 of 61 frames) |
+
+Together: 155 to 126 ms a frame.
+
+**Faster** (9.0 fps) is fast plus:
+
+| option | what it does | measured alone | cost |
+|---|---|---|---|
+| `control_every=2` | the depth ControlNet (and the depth estimate) run on every 2nd frame; the frames between reuse its result | 6.6 to 7.3 fps (round 6) | the layout can lag one frame behind fast motion; follow 0.831 to 0.826 |
+| `bank_pool=2` | the memory keeps a quarter of the tokens (2x2 averages) | no gain alone (6.42 against 6.44) | sharpness 0.80 to 0.75 |
+| `depth_size=266` | the depth estimator gets a smaller picture | no gain alone (6.32 against 6.44) | sharpness 0.75 |
+
+As a set: sharpness 0.70, follow 0.83. The last two rows cost sharpness and gained nothing when run alone, so they
+are candidates to leave out of the preset. I have not changed the preset: that needs a look at the pictures.
+
+**Fastest** (16.6 fps; 21.5 on a server started with `--compile`) is faster plus:
+
+| option | what it does | measured alone | cost |
+|---|---|---|---|
+| `gen_scale=0.75`, `upscale=guided` | the model paints at 384 px, not 512. The picture is enlarged, and the fine edges of the camera frame are added back where the painting has the same edge | 6.0 to 8.4 fps | detail finer than about 1.3 pixels is the camera's or is gone; follow 0.83 to 0.79 |
+| `deep_every=2` | the UNet's inner, coarse layers run on every 2nd frame; the frames between run only the outer layers on the inner result of the frame before | 6.1 to 8.6 fps together with `control_every=2` | coarse shapes can lag one frame behind fast motion; frame times alternate between a short pass and a full one (163 ms) |
+| `attn_down=2` | the largest attention layers look at every 2nd token in each direction | 6.07 to 6.28 fps | sharpness 0.80 to 0.73 |
+
+As a set: sharpness 0.68, follow 0.80, and hair colour changed between frames in the test clip. The options gain
+more together than the sum of each alone, because a smaller picture makes every other step cheaper too.
+
+**`--compile`** (torch.compile, at server start) changes no picture: 16.6 to 21.5 fps for fastest. It costs about
+190 s of warm-up on the T4 for each set of options it compiles.
+
+**Key frames** (`key_every=2`, a separate switch) are not skipped frames. The model paints every 2nd camera frame.
+The frame between is the last painting moved to where things are now: optical flow between the two camera frames
+(OpenCV DIS on the CPU) says where each pixel went; flow, warp and blending took about 6 ms a moved frame. Where the flow cannot be trusted, the pixel takes
+the painting's local colours applied to the new camera pixel, without painted texture. Every camera frame gets an
+output frame. Measured alone: 5.9 to 11.2 fps, sharpness 0.77, follow 0.83. With fastest and `--compile`: 26.2 fps.
+Costs: fast motion can smear or leave trails; texture is frozen between paintings and then steps.
+
+Three things to know about key frames:
+
+1. **26.2 fps is 13 paintings and 13 moved frames a second.** A painting took about 65 to 70 ms in that run.
+2. **With key frames at 2, `deep_every=2` and `control_every=2` do nothing.** They count camera frames, and the
+   painted frames are exactly the ones on which they run in full (the run shows 0 shallow passes and a ControlNet
+   pass on every painting). So "fastest + key frames" is the 384 px painting on every 2nd frame, plus warps.
+3. **Live, the gain is in delay, not yet in smoothness.** The bench feeds every frame of a clip. The live server
+   takes the newest camera frame when it is free, so a moved frame is sent a few ms after its painting and then
+   nothing comes until the next painting: frames arrive in pairs. Even pacing needs the server to warp on a second
+   thread while a painting runs (section 5). Not built, so not measured.
+
+**Not in any preset.** `roi` (repaint only a square around what moved): never tried on a real clip; it can only
+help with a still camera and a small subject. `control_soft` is not a speed option; it loosens how closely the
+picture follows the scene's outlines, at no cost in time.
+
+### 0.1 Switching while the stream runs
+
+The studio page has a **Speed** group: a mode (base, fast, faster, fastest), a key-frames choice, and under
+"Advanced" the single options: paint size and how to enlarge, inner layers, depth control, repaint only the part
+that moved, memory, control softness. Each has a sentence on what it does and what it costs. The group shows the
+frames per second that the server counts for the current mode, and keeps the figures of the modes used earlier in
+the session beside it. The choice is saved in the browser. On the next connection it is shown but not sent: the server keeps the mode it was started with until Apply is pressed.
+
+How it works:
+
+* The page sends `{"type":"config","speed":{"preset":"fastest","key_every":2}}` (any subset; `clean_speed` in
+  `sd_engine.py` lists what is taken). The answer is the usual config message; its `speed` part has the presets,
+  the allowed values, the state now, and how long the switch took. The server's hello has the same, so the page
+  shows only what this engine and backend can do. Engines without these options (Cosmos, Nano) send `null` and the
+  group is hidden.
+* A mode sets every field that any mode touches, so "fastest" then "base" switches all of it off again. It leaves
+  key frames, the square and softness as they are.
+* **What is reset.** Any change except softness starts the stream afresh: the memory (anchor and previous frame),
+  the held ControlNet result and depth map, the reused inner layers, the key frame, the cached picture and the fixed
+  noise are dropped. The next frame is painted as the first frame of a stream with the new options. The models
+  stay loaded. On a T4 that should cost one frame; not measured. The look can shift, because the anchor is new.
+* **With `--compile`.** Each set of options that changes shapes or layers has its own compiled graphs. The first
+  time such a set is chosen the server compiles it and the stream pauses: about 190 s on a T4, going by the
+  warm-up at start. The page therefore does not send those changes at once on such a server: it shows an Apply
+  button and a warning, then "Compiling", then the time it took. Key frames, depth control every Nth frame and
+  softness need no new graph and switch at once. Going back to a set that was compiled before should cost nothing
+  (PyTorch keeps the graphs). PyTorch stops compiling after about eight variants of one function and then runs
+  the next ones uncompiled without saying so on the page; restart the server if modes stop getting faster.
+* The server's frame header now has `fps`: output frames a second over the last 3 s, counted by the server.
+* **Backends.** On a Mac with the Core ML graphs the group has a "Runs on" choice: PyTorch or Core ML. The other
+  backend is loaded the first time it is chosen and both then stay in memory. Core ML says per option whether it
+  can run it (docs/COREML.md).
+
+Tested (CPU, tiny random models, `tests/test_speed_switch.py`, 98 checks): after a switch the frames are exactly
+those of a new stream started with those options; after switching back to base they are exactly those of a stream
+that never switched; softness alone resets nothing; with torch.compile (the aot_eager backend) a new set asks for a
+compile, a known set does not, and both give the uncompiled engine's frames to 1e-4. In headless Chromium against
+the mock engine: the group appears, each switch is echoed, the reported fps changes, the saved choice is shown
+after a reload (it waits for Apply), the Apply path with a pretend 3 s compile, and the backend switch.
+
+Not tested: any switch on a GPU or on real weights; how long a compile after a switch really takes, and whether a
+compiled set is still there when you come back to it under CUDA; CUDA graphs (`reduce-overhead`) and TensorRT with
+switching; the backend switch on a Mac.
+
 ## 1. Where the time goes (measured, T4)
 
 | | ms per frame |

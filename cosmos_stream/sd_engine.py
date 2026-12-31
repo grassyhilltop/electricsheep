@@ -205,6 +205,84 @@ def parse_opts(pairs) -> dict:
     return out
 
 
+# ---- live switching (docs/SD_SPEED.md, "What each mode does"). The page changes these while the stream runs:
+# a preset, and a few single options. Everything else stays what the server was started with.
+LIVE_PRESETS = ("base", "fast", "faster", "fastest")          # "base" = every speed option off
+PRESET_FIELDS = tuple(sorted({k for p in LIVE_PRESETS for k in PRESETS.get(p, {})}))      # what choosing a preset sets
+LIVE_OPTS = {                                                 # option -> the values the page may ask for
+    "gen_scale": (1.0, 0.75, 0.625),
+    "upscale": ("guided", "bilinear", CUBIC, "latent"),
+    "key_every": (1, 2, 3),
+    "deep_every": (1, 2, 3),
+    "control_every": (1, 2, 3),
+    "roi": (0, 256),
+    "control_soft": (0.0, 1.0),                               # a range, not a list
+}
+_STRUCT = PRESET_FIELDS + ("key_every", "roi")                # a change in any of these starts the stream afresh
+
+
+def clean_speed(want) -> dict:
+    """The usable part of a speed request from the page: {"preset": one of LIVE_PRESETS, option: allowed value}.
+    Anything else is dropped. A list-valued option takes only the listed values; control_soft is clamped to 0..1."""
+    out = {}
+    if not isinstance(want, dict):
+        return out
+    if want.get("preset") in LIVE_PRESETS:
+        out["preset"] = want["preset"]
+    for k, allowed in LIVE_OPTS.items():
+        v = want.get(k)
+        if k == "upscale":
+            if v in allowed:
+                out[k] = v
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            continue
+        if k == "control_soft":
+            out[k] = round(min(max(float(v), allowed[0]), allowed[1]), 3)
+        else:
+            hit = [a for a in allowed if abs(a - v) < 1e-6]
+            if hit:
+                out[k] = hit[0]
+    return out
+
+
+def apply_speed(cfg, want: dict) -> dict:
+    """Write a cleaned speed request into an SDConfig. A preset sets every field any preset touches (PRESET_FIELDS),
+    to the preset's value or to the default, so going from "fastest" to "base" switches all of it off; single options
+    then go on top. -> the request as cleaned."""
+    want = clean_speed(want)
+    p = want.get("preset")
+    if p:
+        for k in PRESET_FIELDS:
+            setattr(cfg, k, PRESETS.get(p, {}).get(k, _DEFAULTS[k]))
+        cfg.preset = "" if p == "base" else p
+    for k in LIVE_OPTS:
+        if k in want:
+            setattr(cfg, k, want[k])
+    if cfg.gen_scale >= 1:
+        cfg.upscale = ""                    # nothing to enlarge
+    elif not cfg.upscale:
+        cfg.upscale = "guided"
+    if cfg.roi and not (64 <= cfg.roi <= min(cfg.width, cfg.height) and cfg.roi < max(cfg.width, cfg.height)):
+        cfg.roi = 0                         # the square has to be smaller than the picture
+    return want
+
+
+def speed_view(cfg, preset: str = "") -> dict:
+    """What the page needs to draw its Speed group for an SDConfig: the presets (as the options the page shows), the
+    values each option may take, the values now, and which preset they are.
+    preset: the one last chosen, used as the name when the options no longer match any preset exactly."""
+    shown = [k for k in LIVE_OPTS if k in PRESET_FIELDS]
+    full = lambda p: {k: PRESETS.get(p, {}).get(k, _DEFAULTS[k]) for k in PRESET_FIELDS}
+    exact = [p for p in LIVE_PRESETS if all(getattr(cfg, k) == v for k, v in full(p).items())]
+    name = exact[0] if exact else (preset if preset in LIVE_PRESETS else "custom")
+    opts = {k: list(v) for k, v in LIVE_OPTS.items()}
+    if not (256 <= min(cfg.width, cfg.height) and 256 < max(cfg.width, cfg.height)):
+        opts["roi"] = [0]
+    return {"presets": {p: {k: full(p)[k] for k in shown} for p in LIVE_PRESETS}, "options": opts,
+            "preset": name, "modified": not exact, "state": {k: getattr(cfg, k) for k in LIVE_OPTS}}
+
+
 SOFT_FIELDS = ("control_soft", "control_blur", "control_fine", "control_blocks", "control_grow", "start_blur")
 
 
@@ -506,6 +584,8 @@ class SDTurboStream:
         self._cw, self._blur_px, self._start_px = None, 0.0, 0.0     # control softness in force: residual weights (None = all 1), blurs
         self._half_hw = None            # control_half: the full latent size the residuals are enlarged to
         self._upnet, self._upnet_path, self._dis = None, None, None
+        self._speed_preset = cfg.preset if cfg.preset in LIVE_PRESETS else ""     # the preset last chosen (live switching)
+        self._warm: set = set()         # option sets whose compiled graphs exist (see _graph_sig)
         u = self.unet                   # deep_every needs the plain SD layout (no class or added embeddings)
         self._deep_ok = bool(
             hasattr(u, "get_time_embed") and len(getattr(u, "down_blocks", ())) >= 2 and getattr(u, "mid_block", None) is not None
@@ -614,11 +694,21 @@ class SDTurboStream:
         try:
             if key not in self._compiled:
                 kw = {} if mode == "default" else ({"backend": mode[8:]} if mode.startswith("backend:") else {"mode": mode})
+                # Fixed shapes only. Without this, the second size a graph meets (a live switch of gen_scale) would
+                # be compiled as one graph for any size, which is slower and has never been run here.
+                kw["dynamic"] = False
                 if mode.startswith("backend:") and "tensorrt" in mode:
                     # NVIDIA's TensorRT as a torch.compile backend ("backend:torch_tensorrt", pip install torch-tensorrt).
                     # Never run in this project: if anything in it fails, the except below goes back to plain PyTorch.
                     import torch_tensorrt  # noqa: F401  (importing it registers the backend)
                     kw["options"] = {"enabled_precisions": {torch.float16, torch.float32}, "truncate_double": True, "min_block_size": 8}
+                # Every paint size and memory layout is its own fixed-shape graph of the same function. torch keeps 8
+                # per function by default and past that runs the function uncompiled without raising, so raise the limit.
+                dyn = getattr(torch, "_dynamo", None)
+                for lim in ("recompile_limit", "cache_size_limit"):
+                    if dyn is not None and hasattr(dyn.config, lim):
+                        setattr(dyn.config, lim, max(int(getattr(dyn.config, lim)), 64))
+                        break
                 self._compiled[key] = torch.compile(fn, **kw)
             out = self._compiled[key](*args)
         except Exception as e:      # noqa: BLE001 - whatever the compiler raised, the stream should go on
@@ -875,14 +965,62 @@ class SDTurboStream:
             self._emb = self.encode("")[0]
         g = torch.Generator().manual_seed(0)
         f = None
-        for i in range(max(frames, cfg.control_every + 1, cfg.deep_every + 1, cfg.key_every + 1)):
-            if i == 1 and cfg.roi > 0:      # the same frame with one corner changed: a pass on a crop, so that is compiled too
-                f = f.clone(); f[..., :32, :32] = 1 - f[..., :32, :32]
-            else:
-                f = torch.rand(1, 3, cfg.height, cfg.width, generator=g)
-            self.step(f, torch.rand(1, 1, cfg.height, cfg.width, generator=g) if self.depth is None else None)
+        # Key frames off for the warm-up: with them on, the in-between frames are moved, not painted, so the shallow
+        # UNet pass (deep_every) and the crop pass (roi) would never run here and would compile later, inside the
+        # stream, when key frames are switched off. Moving a frame is not compiled, so nothing is lost.
+        key_every, cfg.key_every = cfg.key_every, 1
+        try:
+            for i in range(max(frames, cfg.control_every + 1, cfg.deep_every + 1)):
+                if i == 1 and cfg.roi > 0:      # the same frame with one corner changed: a pass on a crop, so that is compiled too
+                    f = f.clone(); f[..., :32, :32] = 1 - f[..., :32, :32]
+                else:
+                    f = torch.rand(1, 3, cfg.height, cfg.width, generator=g)
+                self.step(f, torch.rand(1, 1, cfg.height, cfg.width, generator=g) if self.depth is None else None)
+        finally:
+            cfg.key_every = key_every
         self._emb = emb
+        self._warm.add(self._graph_sig())
         self.reset()
+
+    # ------------------------------------------------------------------ live switching
+    def _graph_sig(self):
+        """Everything that decides the shapes and the layers of the compiled passes. Two option sets with the same
+        signature run the same graphs; key_every, control_every and control_soft are not in it (no new graph)."""
+        c = self.cfg
+        return (c.width, c.height, self._gen_hw(c.height, c.width), c.upscale == "latent", c.bank != "none", c.bank_kv, c.bank_pool,
+                c.bank_pick, c.attn_down, c.deep_every > 1, c.roi, c.control_half, c.channels_last, c.control)
+
+    def speed_info(self) -> dict:
+        """For the server's hello and config answers: which presets and options this engine can switch while it
+        streams, and where they stand. A backend with its own step() (Core ML: fixed compiled graphs) has none."""
+        own_step = type(self).step is not SDTurboStream.step
+        d = {"backend": getattr(self, "backend", "torch"), "memory": bool(getattr(self, "memory_available", True))}
+        if own_step:
+            return d | {"presets": {}, "options": {}, "preset": "", "modified": False, "state": {}, "compile": ""}
+        return d | speed_view(self.cfg, self._speed_preset) | {"compile": self._compile_mode()}
+
+    def set_speed(self, want: dict) -> dict:
+        """Change the preset and the single speed options between two frames (clean_speed says what is taken).
+        If anything but control_soft changed, the stream starts afresh: the feature bank, the held ControlNet
+        residuals and depth map, the inner UNet features, the key frame, the cached picture and the fixed noise are
+        dropped (reset()), so the next frame is painted as the first frame of a stream with the new options. The
+        models stay loaded. -> {"changed", "reset", "compile"}; compile says that torch.compile is on and this call
+        chose an option set that has not been warmed up yet, so the next pass (or warmup(), which the server calls and
+        times) compiles."""
+        if type(self).step is not SDTurboStream.step:
+            return {"changed": False, "reset": False, "compile": False}
+        cfg = self.cfg
+        before, soft, sig0 = tuple(getattr(cfg, k) for k in _STRUCT), cfg.control_soft, self._graph_sig()
+        want = apply_speed(cfg, want)
+        if want.get("preset"):
+            self._speed_preset = want["preset"]
+        reset = tuple(getattr(cfg, k) for k in _STRUCT) != before
+        if reset:
+            self.reset()
+        return {"changed": reset or cfg.control_soft != soft, "reset": reset,
+                # only when this call changed the graphs: a size or memory change made through the ordinary config
+                # message compiles in the stream as before, and must not make a later softness change start a warm-up
+                "compile": bool(self._compile_mode()) and self._graph_sig() != sig0 and self._graph_sig() not in self._warm}
 
     # ------------------------------------------------------------------ second set: one painted picture
     def _gen_hw(self, H: int, W: int):

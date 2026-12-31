@@ -105,7 +105,8 @@ def flow_sigmas(steps: int, strength: float, shift: float) -> list[float]:
 
 class CosmosStream:
     def __init__(self, model_dir: str, taehv_dir: str, config: StreamConfig | None = None, device: str | None = None,
-                 dtype: torch.dtype | None = None, full_vae: bool = False, lora: str | None = None, low_vram: bool = False):
+                 dtype: torch.dtype | None = None, full_vae: bool = False, lora: str | None = None, low_vram: bool = False,
+                 low_ram: bool = False):
         from diffusers import Cosmos3OmniTransformer
         from transformers import AutoTokenizer
 
@@ -127,11 +128,19 @@ class CosmosStream:
         # Cosmos 3 is a mixture of two transformers and only one works at a time: the text tower once per prompt, the
         # generation tower for every frame. With low_vram the tower not in use waits in CPU memory, so the GPU holds
         # one tower instead of two (Edge: 3.5 GB instead of 6.7 GB; Nano: 14 GB instead of 30 GB).
-        self.low_vram = low_vram and self.device.type != "cpu"
-        self.tr = Cosmos3OmniTransformer.from_pretrained(model_dir / "transformer", torch_dtype=dtype).eval()
-        if not self.low_vram:
-            self.tr = self.tr.to(self.device)
-        self.tr.lm_head = None                      # the text head is never used for video; frees 0.5 GB
+        # low_ram is for machines whose CPU memory cannot hold the checkpoint (Nano is 30 GB; a Colab T4 has 12.9 GB):
+        # the model is built without weights and each tensor goes from the file straight to the device. The generation
+        # tower stays there; the text tower is never resident, its layers pass through one at a time per prompt.
+        self.low_ram = bool(low_ram)
+        self.low_vram = low_vram and self.device.type != "cpu" and not self.low_ram
+        self._gen_changed = bool(lora)              # weights that differ from the files cannot be read back from them
+        if self.low_ram:
+            self.tr = self._load_streamed(model_dir / "transformer")
+        else:
+            self.tr = Cosmos3OmniTransformer.from_pretrained(model_dir / "transformer", torch_dtype=dtype).eval()
+            if not self.low_vram:
+                self.tr = self.tr.to(self.device)
+            self.tr.lm_head = None                  # the text head is never used for video; frees 0.5 GB
         self.lora_meta = {}
         if lora:                                    # a distilled student: fold the adapter into the weights
             from .lora import merge_lora
@@ -237,12 +246,14 @@ class CosmosStream:
     @torch.no_grad()
     def _run_text_tower(self, ids: torch.Tensor):
         tr, hd = self.tr, self.hd
-        und = tr.embed_tokens(ids)
+        und = self._embed_streamed(ids) if self.low_ram else tr.embed_tokens(ids)
         L = und.shape[0]
         pos = torch.arange(L, dtype=torch.float32, device=self.device).unsqueeze(0).expand(3, -1)
         cos, sin = self._rope(pos)
         ks, vs = [], []
-        for layer in tr.layers:
+        for i, layer in enumerate(tr.layers):
+            if self.low_ram:                    # this layer's text weights: on the device for this iteration only
+                self._stream(self._names["text_layers"][i])
             a = layer.self_attn
             x = layer.input_layernorm(und)
             q = a.norm_q(a.to_q(x).unflatten(-1, (-1, hd)))
@@ -253,7 +264,99 @@ class CosmosStream:
             und = und + a.to_out(self._attend(q.transpose(0, 1), k.transpose(0, 1), v.transpose(0, 1), causal=True))
             und = und + layer.mlp(layer.post_attention_layernorm(und))
             ks.append(k_gen.transpose(0, 1).contiguous()); vs.append(v.transpose(0, 1).contiguous())
+            if self.low_ram:
+                self._drop(self._names["text_layers"][i])
         return ks, vs, L
+
+    # ------------------------------------------------------------------ low_ram: weights from the files to the device
+    def _load_streamed(self, tdir: Path):
+        """The transformer built from its config alone (parameters are placeholders on the "meta" device), then the
+        generation tower and the few small shared tensors read from the safetensors files straight to the device.
+        The text tower and its token table stay on disk (`_run_text_tower`, `_embed_streamed`)."""
+        from accelerate import init_empty_weights
+        from diffusers import Cosmos3OmniTransformer
+        from safetensors import safe_open
+        with init_empty_weights():
+            self.tr = tr = Cosmos3OmniTransformer.from_config(Cosmos3OmniTransformer.load_config(tdir)).eval()
+        tr.lm_head = None
+        self._fp32_modules = list(getattr(tr, "_keep_in_fp32_modules", None) or [])   # what from_pretrained leaves in fp32
+        self._shard = {}                        # tensor name -> file
+        for f in sorted(Path(tdir).glob("*.safetensors")):
+            with safe_open(str(f), framework="pt") as h:
+                self._shard.update({k: str(f) for k in h.keys()})
+        if not self._shard:
+            raise FileNotFoundError(f"low_ram needs safetensors weights; none in {tdir}")
+        path = {id(m): n for n, m in tr.named_modules()}
+        under = lambda mods: [f"{path[id(m)]}.{k}" for m in mods for k, _ in m.named_parameters()]
+        gen, text = under(self._tower("gen")), under(self._tower("text"))
+        emb = [n for n in text if not n.startswith("layers.")]
+        taken = set(gen) | set(text)
+        if len(taken) != len(gen) + len(text):
+            raise RuntimeError("a parameter belongs to both towers; low_ram cannot place it")
+        rest = [n for n, _ in tr.named_parameters() if n not in taken]      # Nano: the text tower's final norm
+        self._names = {"gen": gen, "rest": rest, "embed": emb,
+                       "text_layers": [[n for n in text if n.startswith(f"layers.{i}.")] for i in range(len(tr.layers))]}
+        self._stream(gen + rest)
+        return tr
+
+    def _owner(self, name: str):
+        mod, parts = self.tr, name.split(".")
+        for p in parts[:-1]:
+            mod = getattr(mod, p)
+        return mod, parts[-1]
+
+    def _stream(self, names: list[str]):
+        """Read these parameters from the files, one tensor at a time (memory-mapped), to the device in the working
+        precision. CPU memory holds one tensor at most on its way through."""
+        from safetensors import safe_open
+        by_file: dict[str, list[str]] = {}
+        for n in names:
+            if n not in self._shard:
+                raise KeyError(f"{n} is not in the checkpoint")
+            by_file.setdefault(self._shard[n], []).append(n)
+        for f, ns in by_file.items():
+            with safe_open(f, framework="pt") as h:
+                for n in ns:
+                    mod, leaf = self._owner(n)
+                    old = mod._parameters[leaf]
+                    t = h.get_tensor(n)
+                    if tuple(t.shape) != tuple(old.shape):
+                        raise RuntimeError(f"{n}: the checkpoint has {tuple(t.shape)}, the model {tuple(old.shape)}")
+                    dt = t.dtype
+                    if t.is_floating_point():
+                        dt = torch.float32 if any(m in n.split(".") for m in self._fp32_modules) else self.dtype
+                    t = t.to(dtype=dt).to(self.device)              # the cast on the CPU, as from_pretrained does it
+                    mod._parameters[leaf] = torch.nn.Parameter(t, requires_grad=old.requires_grad)
+                    del t, old
+
+    def _drop(self, names: list[str]):
+        """Free these parameters (placeholders again). They can be streamed back from the files."""
+        for n in names:
+            mod, leaf = self._owner(n)
+            old = mod._parameters[leaf]
+            if old.device.type != "meta":
+                mod._parameters[leaf] = torch.nn.Parameter(torch.empty(old.shape, dtype=old.dtype, device="meta"),
+                                                           requires_grad=old.requires_grad)
+        if names and self.device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    def _embed_streamed(self, ids: torch.Tensor) -> torch.Tensor:
+        """embed_tokens(ids) without loading the table (Nano: 152k x 4096): only the rows of the prompt's tokens."""
+        from safetensors import safe_open
+        name = self._names["embed"][0]
+        uniq, inv = torch.unique(ids.cpu(), return_inverse=True)
+        with safe_open(self._shard[name], framework="pt") as h:
+            table = h.get_slice(name)
+            rows = torch.cat([table[i:i + 1] for i in uniq.tolist()], 0)
+        return rows.to(dtype=self.dtype).to(self.device)[inv.to(self.device)]
+
+    def resident(self) -> dict:
+        """Bytes of transformer parameters that are in memory now, per device type (placeholders count as nothing)."""
+        out: dict[str, int] = {}
+        for p in self.tr.parameters():
+            if p.device.type != "meta":
+                out[p.device.type] = out.get(p.device.type, 0) + p.numel() * p.element_size()
+        return out
 
     def _tower(self, which: str):
         """The modules of one tower: "text" (understanding) or "gen" (generation)."""
@@ -269,6 +372,17 @@ class CosmosStream:
         return mods + ([tr.embed_tokens] if which == "text" else [tr.proj_in, tr.proj_out, tr.time_embedder, tr.norm_moe_gen])
 
     def _place(self, which: str, device):
+        if self.low_ram:        # no copy in CPU memory to park a tower in: here the other place is "meta" = only in the files
+            if which != "gen":
+                return          # the text tower is never resident (`_run_text_tower` streams it layer by layer)
+            if torch.device(device).type != "meta":
+                self._stream([n for n in self._names["gen"] if self.tr.get_parameter(n).device.type == "meta"])
+            else:
+                if self._gen_changed or getattr(self, "quant_applied", ""):
+                    raise RuntimeError("the generation tower was changed after loading (LoRA or quantisation) and "
+                                       "cannot be read back from the files, so it cannot leave the device")
+                self._drop(self._names["gen"])
+            return
         for m in self._tower(which):
             m.to(device)
 
@@ -276,6 +390,8 @@ class CosmosStream:
     def set_prompt(self, prompt: str, negative_prompt: str = ""):
         """Run the text tower once and cache its keys/values. Call again any time to change the prompt live."""
         self.prompt = prompt
+        if self.low_ram:
+            return self._set_prompt_low_ram(prompt, negative_prompt)
         swapped = False
         if self.low_vram:
             try:
@@ -291,6 +407,29 @@ class CosmosStream:
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
             if swapped:
+                self._place("gen", self.device)
+
+    def _set_prompt_low_ram(self, prompt: str, negative_prompt: str):
+        """set_prompt when the weights live in the files. The text tower passes through the device one layer at a
+        time next to the generation tower (Nano: 0.36 GiB per layer in 16 bit). If even that does not fit, the
+        generation tower is freed for the duration and read back from the files afterwards (slow: all of it)."""
+        need_neg = self.cfg.guidance != 1.0 or (self.cfg.key_steps > 0 and self.cfg.key_guidance != 1.0)
+
+        def run():
+            text = self._run_text_tower(self._tokenize(prompt))
+            return text, (self._run_text_tower(self._tokenize(negative_prompt)) if need_neg else None)
+        oom = False
+        try:
+            self._text, self._text_neg = run()
+        except torch.OutOfMemoryError:
+            oom = True              # handled below: the exception object holds the frames, and with them the tensors
+        if oom:
+            self._drop([n for ns in self._names["text_layers"] for n in ns])
+            self._place("gen", "meta")
+            try:
+                self._text, self._text_neg = run()
+            finally:
+                self._drop([n for ns in self._names["text_layers"] for n in ns])
                 self._place("gen", self.device)
 
     # ------------------------------------------------------------------ generation tower

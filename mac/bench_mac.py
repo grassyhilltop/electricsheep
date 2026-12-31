@@ -5,6 +5,12 @@
 
 SD-Turbo runs in PyTorch (on a Mac: its GPU backend, "mps"). Cosmos3-Edge runs in MLX by default, with PyTorch only
 for the small autoencoder. So PyTorch is needed on a Mac for both, and the launchers install it into .venv.
+
+After the four SD-Turbo settings comes a sweep over the speed modes (docs/SD_SPEED.md, docs/COREML.md) at 512x512:
+first in PyTorch, then, if the Core ML graphs are on this Mac, on those. It ends with one table of both.
+    python mac/bench_mac.py --only-sd --no-sweep         without it
+    python mac/bench_mac.py --only-sd --sweep-only       only the sweep
+    python mac/bench_mac.py --only-sd --sweep-frames 60  more frames per mode (default 40, after 5 warm-up frames)
 Loads Cosmos3-Edge once per weight set (plain, distilled student, pruned student), times a few settings each, prints
 a table and writes results/mac_bench.json plus one output clip per setting.
 """
@@ -33,9 +39,43 @@ ap.add_argument("--frames", type=int, default=65)
 ap.add_argument("--quick", action="store_true", help="448x256 only")
 ap.add_argument("--sd", action="store_true", help="also time the SD-Turbo engine (downloads about 4.5 GB if not cached)")
 ap.add_argument("--only-sd", action="store_true")
+ap.add_argument("--no-sweep", action="store_true", help="skip the sweep over the SD-Turbo speed modes")
+ap.add_argument("--sweep-only", action="store_true", help="SD-Turbo: only the sweep over the speed modes")
+ap.add_argument("--sweep-frames", type=int, default=40, help="frames timed per speed mode, after 5 warm-up frames")
 args = ap.parse_args()
-if args.model == "none":
+if args.model == "none" or args.sweep_only:
     args.only_sd = True
+
+# The speed modes timed in PyTorch on this Mac. compile and channels_last do nothing on MPS, so "fast" differs from
+# base only when frames stand still. The Core ML rows are sd_coreml.SWEEP (the modes its graphs can run).
+SD_SWEEP = [
+    ("base (memory on)", {}),
+    ("base, memory off", {"bank": "none"}),
+    ("fast: still frames skipped", {"preset": "fast"}),
+    ("faster: ControlNet every 2nd frame, pooled memory", {"preset": "faster"}),
+    ("key_every 2: paint every 2nd frame, warp between", {"key_every": 2}),
+    ("paint at 384 px, guided upscale", {"gen_scale": 0.75, "upscale": "guided"}),
+    ("deep_every 2: inner UNet blocks every 2nd frame", {"deep_every": 2, "control_every": 2}),
+    ("fastest", {"preset": "fastest"}),
+    ("fastest + key_every 2", {"preset": "fastest", "key_every": 2}),
+]
+
+
+def sweep_table(blocks):
+    """blocks: [(backend label, rows from sd_coreml.sweep)] -> the lines of one table. "x base" is against the first
+    row of the same backend."""
+    lines = [f"{'backend':10s} {'mode':52s} {'fps':>6s} {'ms':>7s} {'x base':>7s}  painted/warped/skipped  note"]
+    for name, rows in blocks:
+        base = next((r["fps"] for r in rows if "fps" in r), 0.0)
+        for r in rows:
+            if "skipped" in r:
+                lines.append(f"{name:10s} {r['label']:52s} {'-':>6s} {'-':>7s} {'-':>7s}  {'-':22s}  {r['skipped']}")
+                continue
+            note = ("without " + ", ".join(r["dropped"])) if r.get("dropped") else ""
+            ratio = f"{r['fps'] / base:.2f}" if base else "-"
+            lines.append(f"{name:10s} {r['label']:52s} {r['fps']:6.1f} {r['mean_ms']:7.1f} {ratio:>7s}  "
+                         f"{str(r['passes']) + '/' + str(r['warps']) + '/' + str(r['skips']):22s}  {note}")
+    return lines
 
 SIZES = [(448, 256)] + ([] if args.quick else [(640, 352), (832, 480)])
 W = ROOT / "weights"
@@ -79,11 +119,13 @@ def settings(kind, meta):
 if args.sd or args.only_sd:
     # SD-Turbo + depth ControlNet + feature bank, one pass per camera frame. PyTorch: on a Mac its GPU backend ("mps").
     # Timed first: it is the engine in daily use.
+    sd = None
     try:
         from cosmos_stream.sd_engine import SDTurboStream, SDConfig, style_prompt
         t0 = time.time(); sd = SDTurboStream(SDConfig()); print(f"\nSD-Turbo: loaded on {sd.device} in {time.time() - t0:.1f} s", flush=True)
-        for (w, h), label, edits in [((512, 512), "depth + fixed noise + memory", {}), ((512, 512), "the same, memory off", {"bank": "none"}),
-                                     ((512, 512), "2 passes per frame", {"steps": 2}), ((640, 384), "depth + fixed noise + memory", {})]:
+        for (w, h), label, edits in [] if args.sweep_only else [
+                ((512, 512), "depth + fixed noise + memory", {}), ((512, 512), "the same, memory off", {"bank": "none"}),
+                ((512, 512), "2 passes per frame", {"steps": 2}), ((640, 384), "depth + fixed noise + memory", {})]:
             try:
                 sd.cfg = SDConfig(width=w, height=h, **edits); sd.reset(); sd.set_prompt(style_prompt("a person sitting at a desk in a room", "anime"))
                 src = read_video(args.video, w, h, max_frames=min(args.frames, 49))
@@ -107,6 +149,49 @@ if args.sd or args.only_sd:
         import traceback; traceback.print_exc()
         results["runs"].append({"weights": "SD-Turbo", "error": f"{type(e).__name__}: {e}"})
         (out_dir / "mac_bench.json").write_text(json.dumps(results, indent=1))
+    if not args.no_sweep:
+        # The speed modes, 512x512, the same clip for every mode and both backends. Depth is estimated on every frame
+        # that needs it, as with a camera. Means over all timed frames, so warped and skipped frames count.
+        from cosmos_stream import sd_coreml
+        from cosmos_stream.sd_engine import SDConfig, style_prompt
+        prompt = style_prompt("a person sitting at a desk in a room", "anime")
+        blocks = []
+        try:
+            clip = read_video(args.video, 512, 512, max_frames=args.sweep_frames + 5)
+            frames = [(clip[i:i + 1], None) for i in range(clip.shape[0])]
+            if sd is not None:
+                print(f"\nSD-Turbo speed modes, PyTorch on {sd.device}, 512x512, {len(frames) - 5} frames each:", flush=True)
+                sd.cfg = SDConfig(); sd.reset(); sd.set_prompt(prompt)
+                blocks.append(("PyTorch", sd_coreml.sweep(sd, args.sweep_frames, estimate_depth=True, rows=SD_SWEEP, frames=frames)))
+        except Exception as e:
+            import traceback; traceback.print_exc()
+            results["runs"].append({"weights": "SD-Turbo", "setting": "speed sweep, PyTorch", "error": f"{type(e).__name__}: {e}"})
+        sd = None                  # let go of its memory before the Core ML graphs load
+        import gc; gc.collect()
+        if torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+        ok, why = sd_coreml.available()
+        if ok:
+            try:
+                t0 = time.time(); cm = sd_coreml.SDTurboCoreML(SDConfig())
+                print(f"\nSD-Turbo speed modes, Core ML graphs ({why}), loaded in {time.time() - t0:.1f} s, frame work on {cm.ops.device}:", flush=True)
+                for k, v in cm.speed_notes().items():
+                    print(f"    {k:14s} {v}")
+                cm.set_prompt(prompt)
+                blocks.append(("Core ML", sd_coreml.sweep(cm, args.sweep_frames, estimate_depth=True, frames=frames)))
+                cm = None; gc.collect()
+            except Exception as e:
+                import traceback; traceback.print_exc()
+                results["runs"].append({"weights": "SD-Turbo", "setting": "speed sweep, Core ML", "error": f"{type(e).__name__}: {e}"})
+        else:
+            print(f"\nCore ML graphs: not timed ({why}).", flush=True)
+        if blocks:
+            table = sweep_table(blocks)
+            print("\nSD-Turbo speed modes on this machine (512x512, one pass per painted frame; Core ML has no memory):")
+            print("\n".join(table), flush=True)
+            results["sd_sweep"] = {name: rows for name, rows in blocks}
+            results["sd_sweep_table"] = table
+            (out_dir / "mac_bench.json").write_text(json.dumps(results, indent=1))
     sd = None                      # let go of its memory before the next engine loads
     import gc; gc.collect()
     if torch.backends.mps.is_available():

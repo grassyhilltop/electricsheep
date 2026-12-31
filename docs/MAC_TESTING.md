@@ -90,6 +90,41 @@ If it stops with an error, the terminal window shows it. The likely kinds: an op
 (the launchers already set `PYTORCH_ENABLE_MPS_FALLBACK=1`), a model download, or the port being taken by another
 Electric Sheep window (the launcher says so and names the fix).
 
+### Switching speed in the page (the Speed group)
+
+One command starts SD-Turbo; the speed modes are then switched in the page, without a restart:
+
+```bash
+mac/Electric-Sheep-SD.command                 # PyTorch on the Mac GPU: memory, every speed option
+BACKEND=auto mac/Electric-Sheep-SD.command    # Core ML graphs if they are on this Mac, otherwise PyTorch
+mac/Electric-Sheep-SD.command --sd-preset fast   # start in a mode; the page can still change it
+```
+
+In the studio, the **Speed** group (below **3. Look**) has:
+
+* **Mode**: Base, Fast, Faster, Fastest. Under it one sentence on what the mode does and what it costs.
+* **Key frames**: the model paints every 2nd or 3rd camera frame; the frames between are the last painting moved
+  to follow the camera. No frame is skipped.
+* **Advanced**: the single options (paint size, inner layers, depth control, repaint only the part that moved,
+  memory, control softness), each with its sentence.
+* A line with the **frames per second the server counts** for the mode in use, and the figures of the modes you
+  tried before in this session. Read the gain from that line.
+* **Runs on**: only if this Mac has the Core ML graphs. It switches between PyTorch and Core ML while the stream
+  runs. The first switch loads the other backend (expect some seconds; with PyTorch, also a download if its models
+  are not in the cache). Both then stay in memory: watch memory on a 16 GB Mac. Core ML has no memory option and
+  runs only some of the speed options; the group lists which, per option.
+
+A switch starts the stream afresh (a new first frame); control softness does not. On the Mac GPU there is no
+`--compile` (PyTorch's compiler is not used there), so every switch is immediate.
+The choice is saved in the browser. When the page next connects it shows that choice but does not send it, so the
+server stays in the mode it was started with (`PRESET=...`) until you press Apply.
+
+The sentences in the page quote speeds measured on a Colab T4. **None of this has run on a Mac.** Not known: what
+each mode gains on the Mac GPU (the T4's gains came partly from its high per-layer overhead, which a Mac may not
+share), whether every option runs on the Mac GPU at all (the code avoids the operations known to fail there, by a
+source scan only), and whether the backend switch works with the real graphs. Useful to send back: the Speed
+group's line for Base, Fast, Fastest and Fastest with key frames, on each backend, and any error text.
+
 ## 4. The scene agent (talk to change the 3D world)
 
 Double-click `mac/Electric-Sheep-Agent.command`. It does three things:

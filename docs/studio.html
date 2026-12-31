@@ -175,6 +175,40 @@
       <div class="row"><button id="btnApply" disabled class="primary">Apply</button></div>
     </fieldset>
 
+    <fieldset id="speedSet" hidden>
+      <legend>Speed</legend>
+      <label id="spBackendRow" hidden>Runs on <select id="spBackend"></select></label>
+      <p class="hint" id="spBackendHint" hidden></p>
+      <div id="spModes">
+        <label>Mode <select id="spPreset"></select></label>
+        <p class="hint" id="spPresetHint"></p>
+      </div>
+      <p class="hint" id="spFps" aria-live="polite"></p>
+      <p class="hint" id="spNote" aria-live="polite"></p>
+      <div id="spModes2">
+        <label id="spKeyRow">Key frames <select id="spKey" data-opt="key_every"></select></label>
+        <p class="hint" id="spKeyHint">The model paints only every 2nd (or 3rd) camera frame. The frames between are the last painting, moved to follow the camera's motion. Not skipped frames: every frame is shown. Fast motion can smear or leave trails. With a recorded clip on a T4 this took Base from 6.4 to 11.2 frames a second. Live, a moved frame is sent right after its painting, so frames come in pairs: the delay gets shorter, the motion not yet smoother.</p>
+        <details id="spAdv">
+          <summary>Advanced: the single options</summary>
+          <label id="spGenRow">Paint size <select id="spGen" data-opt="gen_scale"></select></label>
+          <p class="hint">The model paints a smaller picture and it is enlarged to the stream's size. Fewer pixels to paint; fine detail is the camera's or is lost.</p>
+          <label id="spUpRow">Enlarge with <select id="spUp" data-opt="upscale"></select></label>
+          <p class="hint">"Camera edges" sharpens the enlarged painting where its edges match the camera's. The others are plain enlargements and softer.</p>
+          <label id="spDeepRow">Inner layers of the model <select id="spDeep" data-opt="deep_every"></select></label>
+          <p class="hint">The model's inner, coarse layers run on every 2nd (or 3rd) frame and are reused between. Coarse shapes can lag one frame behind fast motion.</p>
+          <label id="spCtlRow">Depth control <select id="spCtl" data-opt="control_every"></select></label>
+          <p class="hint">The depth network runs on every 2nd (or 3rd) frame and its result is reused between. The layout can lag one frame behind fast motion.</p>
+          <label class="line" id="spRoiRow"><input type="checkbox" id="spRoi"> Repaint only the part that moved</label>
+          <p class="hint">When everything that changed fits in a 256 px square, only that square is repainted. Helps with a still camera and a small moving subject; does nothing when the camera moves. Not yet tried on a real clip.</p>
+          <label class="line" id="spMemRow"><input type="checkbox" id="spMem" checked> Memory</label>
+          <p class="hint" id="spMemHint">Each frame also looks at the first and the previous frame, which keeps the look steady. Off is a little faster and flickers more.</p>
+          <label id="spSoftRow">Control softness <output id="oSpSoft"></output><input id="spSoft" type="range" min="0" max="1" step="0.05" value="0"></label>
+          <p class="hint">Not a speed option. Higher follows the scene's outlines less closely, so the prompt can add shape. Costs no time and starts nothing afresh.</p>
+        </details>
+        <div class="row" id="spApplyRow" hidden><button id="btnSpeed" type="button" class="primary">Apply (the stream pauses to compile)</button></div>
+      </div>
+    </fieldset>
+
     <fieldset id="soundSet">
       <legend>4. Sound</legend>
       <label>Listen to <select id="audioSrc"><option value="tab">Tab or system audio</option><option value="mic">Microphone</option><option value="file">Audio file…</option></select></label>
@@ -499,7 +533,7 @@ function onText(m, path = 'ws') {
     $('strength').parentElement.hidden = nano;       // Nano generates from noise: there is no camera-pixel start
     $('steps').max = sd || nano ? 4 : 12;
     if (m.info.sizes) { $('size').innerHTML = ''; m.info.sizes.forEach(z => { const o = document.createElement('option'); o.value = z; o.textContent = z.replace('x', ' × '); $('size').appendChild(o); }); }
-    showConfig(m.info.config);
+    showConfig(m.info.config); speedHello(m.info.speed);
     /* Only SD-Turbo acts on these; the Cosmos engines take the message and use the strength only. */
     document.querySelectorAll('.sdMod').forEach(e => { e.hidden = !sd; }); $('aStrengthRow').hidden = nano;       // Cosmos follows the strength; Nano has none
     A.sent = {}; A.cleared = false; V.preview = null;      // a new connection: the server may hold anything, so say it all again
@@ -514,7 +548,8 @@ function onText(m, path = 'ws') {
     }
     S.pongs.length = 0; S.offset = null; S.lastPing = 0; S.sentAt.clear(); S.stage = {};
     rtcStart();                                      // the direct path, if the Connection choice and the server allow it
-  } else if (m.type === 'config') { showConfig(m.config); if (m.need) S.need = m.need;
+  } else if (m.type === 'config') { showConfig(m.config); speedShow(m.config.speed, true); if (m.need) S.need = m.need;
+  } else if (m.type === 'speed') { speedBusy(m);
   } else if (m.type === 'ack') {                     // frames were used without a picture coming back
     while (S.inflight.length && S.inflight[0] <= m.t) S.inflight.shift();
     if (m.need) S.need = m.need; S.lastAck = Date.now();
@@ -590,7 +625,7 @@ async function handleFrame(buf, at, head, rx, path) {
     S.lastAck = Date.now(); if (head.need) S.need = head.need;
     if (S.engineErr) { fail(''); S.engineErr = false; }
     if (S.lastBurst && head.latent > 2) S.burstGap = 0.6 * S.burstGap + 0.4 * Math.min(now - S.lastBurst, 3000);
-    S.lastBurst = now; S.burstN = head.n; S.ms = head.ms; S.dropped = head.dropped;
+    S.lastBurst = now; S.burstN = head.n; S.ms = head.ms; S.dropped = head.dropped; speedFps(head);
     if (head.latent > 1) {
       S.msLatent = head.ms.total; S.per = head.per || 4 * Math.max(1, Math.round(head.n / 4));
       /* How often to send. The server takes the newest frame when a pass starts, so a frame waits there for half the
@@ -1088,6 +1123,181 @@ function modTick() {
   if (n) { sendText({ type: 'mod', ...out }); Object.assign(A.sent, out); A.cleared = false; A.mods++; }
 }
 setInterval(modTick, 75);
+
+/* ---- Speed: switch the SD engine's speed options while it streams ----
+   The server says what it can switch (info.speed in its hello, config.speed in every config answer): presets, the
+   single options with the values each may take, where they stand, whether torch.compile is on, and the backends.
+   The page shows only what is listed and sends {"type":"config","speed":{...}}. The choice is kept in localStorage.
+   Speeds in the texts below were measured on a Colab T4 at 512 px on 31 Dec 2026 (results/round7/). */
+const SP = { info: null, dirty: false, fps: {}, label: '', sent: 0, busy: false };
+const SP_PRESET = {
+  base: ['Base', 'Every speed option off: the whole model runs on every camera frame. Measured on a T4: 6.4 frames a second.'],
+  fast: ['Fast', 'The same picture as Base, computed in a cheaper way. Costs nothing in the picture. T4: 7.9 frames a second.'],
+  faster: ['Faster', 'Fast, and: the depth network runs every 2nd frame, the memory is stored at a quarter of its size, the depth map comes from a smaller picture. A little softer. T4: 9.0.'],
+  fastest: ['Fastest', 'Faster, and: paints at three quarters of the size and enlarges it, runs the model\'s inner layers every 2nd frame, uses less attention in its largest layers. Softer, and colours were less steady in the test clip. T4: 16.6, or 21.5 on a server started with --compile.'],
+  custom: ['As the server was started', 'The options the server was started with (--sd-opt). Choosing a mode replaces them.'] };
+const SP_VALUE = {
+  key_every: { 1: 'off: paint every frame', 2: 'paint every 2nd frame', 3: 'paint every 3rd frame' },
+  gen_scale: { 1: 'full size', 0.75: 'three quarters (384 px of 512)', 0.625: 'five eighths (320 px of 512)' },
+  upscale: { guided: 'camera edges (guided)', bilinear: 'plain (bilinear)', bicubic: 'plain (bicubic)', latent: 'the decoder (latent)' },
+  deep_every: { 1: 'on every frame', 2: 'on every 2nd frame', 3: 'on every 3rd frame' },
+  control_every: { 1: 'on every frame', 2: 'on every 2nd frame', 3: 'on every 3rd frame' } };
+const SP_SELECTS = ['spKey', 'spGen', 'spUp', 'spDeep', 'spCtl'];
+const SP_NEEDS_COMPILE = ['preset', 'gen_scale', 'upscale', 'deep_every', 'roi'];      // the others never build a new graph
+const SP_BACKEND = { torch: 'PyTorch (memory, every speed option)', coreml: 'Core ML graphs (no memory, fewer speed options)' };
+const SP_NAME = { key_every: 'Key frames', gen_scale: 'Paint size', deep_every: 'Inner layers', control_every: 'Depth control', roi: 'Repaint only the part that moved', control_soft: 'Control softness', skip_similar: 'Still frames', bank: 'Memory' };
+const spStore = { get() { try { return JSON.parse(localStorage.getItem('esheep_speed') || 'null'); } catch (e) { return null; } },
+  set(v) { try { localStorage.setItem('esheep_speed', JSON.stringify(v)); } catch (e) {} } };
+const spNote = (t, bad) => { const n = $('spNote'); n.textContent = t; n.classList.toggle('bad', !!bad); };
+const spHas = k => !!(SP.info && SP.info.options && (SP.info.options[k] || []).length > 1);
+
+/* What the controls say now, for the options this server lists. */
+function speedWanted() {
+  const w = {};
+  if (!SP.info) return w;
+  if ($('spPreset').value && $('spPreset').value !== 'custom') w.preset = $('spPreset').value;
+  SP_SELECTS.forEach(id => { const k = $(id).dataset.opt; if (spHas(k)) w[k] = k === 'upscale' ? $(id).value : Number($(id).value); });
+  if (w.gen_scale >= 1) delete w.upscale;
+  if (spHas('roi')) w.roi = $('spRoi').checked ? 256 : 0;
+  if (spHas('control_soft')) w.control_soft = Number($('spSoft').value);
+  return w;
+}
+function speedSet(state) {                            // put values into the controls; values the server does not list are left alone
+  SP_SELECTS.forEach(id => { const k = $(id).dataset.opt, v = state[k]; if (v != null && v !== '' && [...$(id).options].some(o => o.value === String(v))) $(id).value = String(v); });
+  if (state.roi != null) $('spRoi').checked = state.roi > 0;
+  if (state.control_soft != null) { $('spSoft').value = state.control_soft; $('oSpSoft').textContent = Number($('spSoft').value).toFixed(2); }
+  speedPaint();
+}
+function speedPaint() {                               // what depends on the controls' values
+  const p = $('spPreset').value, sp = SP.info || {};
+  $('spPresetHint').textContent = (SP_PRESET[p] || ['', ''])[1] + (sp.mock ? ' (This is the mock engine: its speeds are made up.)' : '') +
+    (sp.backend && sp.backend !== 'torch' && !sp.mock ? ' On this backend a mode runs only the parts that the list above says work; the T4 figures are for PyTorch on a T4.' : '');
+  $('spUpRow').hidden = $('spUpRow').nextElementSibling.hidden = !spHas('upscale') || Number($('spGen').value) >= 1;
+  $('spApplyRow').hidden = !SP.dirty;
+  $('btnSpeed').textContent = sp.compile ? 'Apply (the stream pauses to compile)' : 'Apply';
+}
+function speedLabel(sp) {
+  if (!sp || !Object.keys(sp.presets || {}).length) return sp && sp.backend === 'coreml' ? 'Core ML' : '';
+  return (sp.backend && sp.backend !== 'torch' ? (sp.backend === 'coreml' ? 'Core ML ' : sp.backend + ' ') : '') + (SP_PRESET[sp.preset] || [sp.preset])[0].toLowerCase() + (sp.modified ? ' (changed)' : '') + ((sp.state || {}).key_every > 1 ? ' + key frames' : '');
+}
+/* A hello or a config answer: draw the group from what the server says. answer: this is the reply to a config message. */
+function speedShow(sp, answer) {
+  $('speedSet').hidden = !sp; SP.info = sp || null;
+  if (!sp) return;
+  const modes = Object.keys(sp.presets || {});
+  const b = $('spBackend'); b.innerHTML = '';
+  (sp.backends || []).forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = SP_BACKEND[n] || n; b.appendChild(o); });
+  b.value = sp.backend; $('spBackendRow').hidden = (sp.backends || []).length < 2;
+  /* A backend with compiled graphs (Core ML) can do only some of this. It says per option how each runs there. */
+  const notes = sp.notes ? Object.keys(SP_NAME).filter(k => sp.notes[k]).map(k => `${SP_NAME[k]}: ${sp.notes[k]}`).join('. ') : '';
+  $('spBackendHint').hidden = modes.length > 0 && !notes;
+  $('spBackendHint').textContent = modes.length ? (notes ? 'On this backend. ' + notes + '.' : '')
+    : 'This backend runs graphs that were compiled for one size and one way of working, so none of the speed modes can be switched in it, and it has no memory.' +
+    ((sp.backends || []).includes('torch') ? ' Choose PyTorch above to try them; the first switch loads its models, and both then stay in memory.' : ' Start the server with the PyTorch backend to try them.');
+  $('spModes').hidden = $('spModes2').hidden = !modes.length;
+  if (S.info && sp.device && S.info.device !== sp.device) {       // the backend changed: say so in the header too
+    S.info.device = sp.device; chip([S.info.gpu || sp.device, S.info.model, S.info.engine, sp.backend].filter(Boolean).join(' · '), true);
+  }
+  const ps = $('spPreset'), keep = SP.dirty ? speedWanted() : null, keepP = ps.value;
+  ps.innerHTML = '';
+  modes.concat(sp.preset === 'custom' ? ['custom'] : []).forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = (SP_PRESET[n] || [n])[0]; ps.appendChild(o); });
+  SP_SELECTS.forEach(id => {
+    const k = $(id).dataset.opt, sel = $(id); sel.innerHTML = '';
+    ((sp.options || {})[k] || []).forEach(v => { const o = document.createElement('option'); o.value = String(v); o.textContent = (SP_VALUE[k] || {})[v] || String(v); sel.appendChild(o); });
+    const row = sel.parentElement; row.hidden = row.nextElementSibling.hidden = !spHas(k);
+  });
+  $('spRoiRow').hidden = $('spRoiRow').nextElementSibling.hidden = !spHas('roi');
+  $('spSoftRow').hidden = $('spSoftRow').nextElementSibling.hidden = !spHas('control_soft');
+  $('spMemRow').hidden = $('spMemHint').hidden = !sp.memory; $('spMem').checked = $('memOn').checked;
+  if (keep) { ps.value = keepP; speedSet(keep); }     // a choice that waits for Apply stays as the person left it
+  else { ps.value = sp.preset; speedSet(sp.state || {}); }
+  SP.label = speedLabel(sp);
+  const last = sp.last || {};
+  if (answer && SP.sent) {                            // only the answer to a speed message: an old failure is not shown again
+    SP.busy = false;
+    if (last.error) spNote('The switch failed: ' + last.error, true);
+    else if (last.s != null && SP.sent) {
+      spNote((last.backend ? `Now on ${SP_BACKEND[last.backend] || last.backend}. ` : '') +
+        (last.compile_s != null ? `Compiled this mode in ${last.compile_s} s; going back to a mode that was already compiled should not take that again. ` : '') +
+        (last.s < 0.1 ? 'Switched at once.' : `Switched in ${last.s} s.`) + (last.reset ? ' The stream started afresh with a new first frame.' : ''));
+    }
+    SP.sent = 0;
+  }
+  speedFpsText();
+}
+/* The hello: draw, then show the choice saved in this browser. It is not sent: the saved choice is per browser, not
+   per server, and would replace the mode the server was started with (and under torch.compile cost minutes). It
+   waits for Apply. */
+function speedHello(sp) {
+  SP.dirty = false; SP.sent = 0; SP.busy = false; SP.fps = {}; spNote('');
+  speedShow(sp, false);
+  const saved = spStore.get();
+  if (!sp || !Object.keys(sp.presets || {}).length || !saved || typeof saved !== 'object') return;
+  const now = Object.assign({ preset: sp.preset }, sp.state);
+  const want = {};
+  for (const k of ['preset', 'gen_scale', 'upscale', 'key_every', 'deep_every', 'control_every', 'roi', 'control_soft']) if (saved[k] != null) want[k] = saved[k];
+  if (want.preset && !(want.preset in sp.presets)) delete want.preset;
+  if (!Object.keys(want).some(k => String(want[k]) !== String(now[k]) && !(k === 'upscale' && (want.gen_scale || now.gen_scale) >= 1))) return;
+  if (want.preset) $('spPreset').value = want.preset;
+  speedSet(Object.assign({}, sp.presets[want.preset] || {}, want));
+  SP.dirty = true; speedPaint();
+  spNote('The choice saved in this browser is shown but not applied yet: the server is running ' + (speedLabel(sp) || 'its own mode') + '. Press Apply to use yours.' +
+    (sp.compile ? ' This server compiles each mode before it runs it, so the stream pauses for that.' : ''));
+}
+function speedSend(only) {
+  if (!S.connected || !SP.info) return;
+  const all = speedWanted(), w = only ? Object.fromEntries(only.filter(k => k in all).map(k => [k, all[k]])) : all;
+  if (!sendText({ type: 'config', speed: w })) return;
+  if (!only) SP.dirty = false;
+  SP.sent = performance.now(); spStore.set(all); speedPaint();
+  spNote('Switching…');
+}
+/* A control changed. Under torch.compile the changes that build a new graph wait for the Apply button. */
+function speedChanged(key) {
+  if (key === 'preset') {                             // a mode sets the options it owns; key frames, the square and softness stay
+    const set = (SP.info.presets || {})[$('spPreset').value]; if (set) speedSet(set);
+  }
+  if (SP.info && SP.info.compile && SP_NEEDS_COMPILE.includes(key)) {
+    SP.dirty = true; speedPaint();
+    spNote('Not applied yet. This server was started with --compile: a mode it has not run before is compiled first, and the stream pauses for that (about 3 minutes on a T4, as measured at start-up). Going back to a mode it has already run should be quick; that has not been tried on a GPU.');
+    return;
+  }
+  speedPaint();
+  if (SP.dirty && SP.info.compile) speedSend([key]); else speedSend();   // under compile, with other changes still waiting for Apply, send this one alone
+}
+function speedBusy(m) {
+  SP.busy = true;
+  spNote(m.busy === 'compile' ? 'Compiling this mode. The stream is paused until that is done (about 3 minutes on a T4).'
+    : m.busy === 'backend' ? 'Loading the other backend. The stream is paused until it is ready.' : 'Working…');
+}
+/* The server counts its own output frames per second (in each frame's header). Kept per mode, so the gain shows. */
+function speedFps(head) {
+  if (!SP.info) return;
+  if (head.fps && SP.label && !SP.sent) SP.fps[SP.label] = { fps: head.fps, ms: head.ms && head.ms.total };
+  speedFpsText();
+}
+function speedFpsText() {
+  const sp = SP.info, cur = sp && SP.fps[SP.label];
+  if (!sp) return;
+  const others = Object.keys(SP.fps).filter(k => k !== SP.label).map(k => `${k} ${SP.fps[k].fps.toFixed(1)}`);
+  const keys = (sp.state || {}).key_every > 1;
+  $('spFps').textContent = !SP.label ? '' : (cur
+    ? `The server reports ${cur.fps.toFixed(1)} frames a second in this mode (${SP.label})` + (keys ? ', painted and moved frames together.' : cur.ms ? `, ${Math.round(cur.ms)} ms a pass.` : '.')
+    : (S.running ? `Measuring this mode (${SP.label})…` : `Mode: ${SP.label}. Start a source to see its speed.`)) +
+    (others.length ? ` Earlier in this session: ${others.join(' · ')}.` : '');
+}
+$('spPreset').addEventListener('change', () => speedChanged('preset'));
+SP_SELECTS.forEach(id => $(id).addEventListener('change', () => speedChanged($(id).dataset.opt)));
+$('spRoi').addEventListener('change', () => speedChanged('roi'));
+$('spSoft').addEventListener('input', () => { $('oSpSoft').textContent = Number($('spSoft').value).toFixed(2); });
+$('spSoft').addEventListener('change', () => speedChanged('control_soft'));
+$('spMem').addEventListener('change', () => { $('memOn').checked = $('spMem').checked; applyConfig(); });
+$('memOn').addEventListener('change', () => { $('spMem').checked = $('memOn').checked; });
+$('btnSpeed').onclick = () => speedSend();
+$('spBackend').addEventListener('change', () => {
+  if (!S.connected) return;
+  if (sendText({ type: 'config', speed: { backend: $('spBackend').value } })) { SP.sent = performance.now(); SP.dirty = false; speedBusy({ busy: 'backend' }); }
+});
 
 const PRESETS = {
   calm:  { aSceneAmt: 0.6, aStrength: false, aStrengthAmt: 0.3, aControl: false, aControlAmt: 0.3, aMix: false, aMixAmt: 0.4, aMixOn: 'loud', aColour: true, aFx: false, aFxAmt: 0.3, aKey: false, aKeyN: '16' },

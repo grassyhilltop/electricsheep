@@ -1,0 +1,14 @@
+[
+ {"name": "t4_2step_256", "group": "t4", "control": "given", "width": 448, "height": 256, "steps": 2, "merge_control": true, "merge_replay": true, "attn_fold": true,
+  "note": "Smallest canvas: 112 tokens per latent. Far below the 480 tier the model was trained at."},
+ {"name": "t4_2step_w3_352", "group": "t4", "control": "given", "width": 640, "height": 352, "steps": 2, "window": 3, "merge_control": true, "merge_replay": true, "attn_fold": true,
+  "note": "640x352, window 3: about 0.45 GiB of keys and values."},
+ {"name": "t4_2step_352", "group": "t4", "control": "given", "width": 640, "height": 352, "steps": 2, "merge_control": true, "merge_replay": true, "attn_fold": true,
+  "note": "640x352, window 6: about 1.0 GiB of keys and values. Borderline on 15 GB."},
+ {"name": "t4_1step_352", "group": "t4", "control": "given", "width": 640, "height": 352, "steps": 1, "merge_control": true, "merge_replay": true, "attn_fold": true,
+  "note": "As t4_2step_352 with one step. Picture untested."},
+ {"name": "t4_4step_352", "group": "t4", "control": "given", "width": 640, "height": 352, "merge_control": true, "merge_replay": true, "attn_fold": true,
+  "note": "640x352, window 6, 4 steps: the baseline picture at this canvas."},
+ {"name": "t4_2step_w3_480", "group": "t4", "control": "given", "steps": 2, "window": 3, "merge_control": true, "merge_replay": true, "attn_fold": true,
+  "note": "832x480, window 3: about 0.8 GiB of keys and values plus the 480p decode. May run out of memory; last on purpose."}
+]

@@ -38,7 +38,10 @@ ap.add_argument("--video", required=True); ap.add_argument("--depth-video", defa
 ap.add_argument("--out", required=True); ap.add_argument("--sweep", required=True)
 ap.add_argument("--prompt", default="A person sits at a desk in a room and waves at the camera, daylight, realistic.")
 ap.add_argument("--frames", type=int, default=61); ap.add_argument("--tag", default="")
-ap.add_argument("--low-vram", type=int, default=1); ap.add_argument("--device", default=None); ap.add_argument("--dtype", default=None)
+ap.add_argument("--low-vram", type=int, default=1)
+ap.add_argument("--low-ram", type=int, default=0, help="1: never hold the checkpoint in CPU memory; weights go from the files straight to "
+                "the device, the text tower one layer at a time (for a Colab T4: 12.9 GB of RAM against a 30 GB checkpoint)")
+ap.add_argument("--device", default=None); ap.add_argument("--dtype", default=None)
 ap.add_argument("--compile", action="store_true"); ap.add_argument("--compile-mode", default="reduce-overhead")
 ap.add_argument("--static-from", type=int, default=0, help="hold the control video still from this frame on (0 = off)")
 ap.add_argument("--static-outside", default="", help="with --static-from: x0,y0,x1,y1 in fractions; the control keeps moving inside this box")
@@ -63,7 +66,8 @@ for entry in json.loads(Path(args.sweep).read_text()):
     if eng is None:
         t0 = time.time()
         try:
-            eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram), full_vae=args.wan_vae)
+            eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram), full_vae=args.wan_vae,
+                                 low_ram=bool(args.low_ram))
         except RuntimeError as e:
             if not cfg.quant:
                 raise

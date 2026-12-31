@@ -8,6 +8,12 @@ and on a Colab GPU behind a tunnel; the studio page on GitHub Pages can connect 
 Protocol (/ws):
   client -> server  text  {"type":"hello","token":"..."}            first message; token only if the server has one
                     text  {"type":"config", ...StreamConfig fields, "style":..., "scene":..., "prompt":...}
+                          "speed": {"preset":"base"|"fast"|"faster"|"fastest", "gen_scale":.., "upscale":..,
+                          "key_every":.., "deep_every":.., "control_every":.., "roi":.., "control_soft":.., "backend":..}
+                          inside a config message switches the SD engine's speed options while it streams (any subset;
+                          sd_engine.clean_speed says which values are taken). Unless only control_soft changed, the
+                          stream starts afresh (a new first frame); with --compile an option set that was not used yet
+                          is compiled first, and the stream pauses for that. The answer is the usual config message.
                     text  {"type":"reset"}                           new keyframe, empty history
                     text  {"type":"mod","strength":..,"control_scale":..,"prompt_b":..,"mix":0..1,"suffix":..}
                           live modulation for the next model pass: nothing is reset and nothing is echoed. Keys left
@@ -21,8 +27,16 @@ Protocol (/ws):
                           or {"type":"rtc","error":".."}. Only after the hello was accepted.
                     text  {"type":"path","use":"direct"|"tunnel"}    which way the server sends from now on
   server -> client  text  {"type":"hello","info":{...}} | {"type":"error","message":...} | {"type":"config","config":{...}}
+                          info.speed and config.speed (null for an engine without live speed options) say what can be
+                          switched: {"presets":{name:{option:value}}, "options":{option:[allowed values]}, "preset",
+                          "modified", "state":{option:value}, "compile": torch.compile mode or "", "memory": bool,
+                          "backend", "backends":[..], "device", "last":{"s": seconds the last switch took, "reset",
+                          "compile_s", "backend", "error"}}. The page shows only what is listed.
+                    text  {"type":"speed","busy":"compile"|"backend"}   a switch has started that takes long
                     bytes uint32 header length + JSON header + JPEG  one output frame; the header carries the capture
                           time of the newest camera frame it was made from, and timings ("kind":"frame").
+                          "fps": output frames per second over the last 3 s, counted by the server (left out until
+                          there is a second of frames since the start or the last speed switch).
                           "srv" in it is the server's own account of that frame, in ms on the server's clock:
                           rx (when the camera frame arrived), q (how long it waited for the model), work (decode,
                           resize and the model pass), enc (JPEG), tx (when the output frame was handed to the socket)
@@ -106,13 +120,61 @@ class MockEngine:
     Blue follows strength, red follows the modulation's mix, and the control image is a grey ramp, so a test can see
     that a setting arrived."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, backend: str = "torch"):
         import torch
+        from .sd_engine import SDConfig
         self.cfg, self.torch, self.n_latents, self.prompt = cfg, torch, 0, ""
         self.device, self.dtype = "mock", "none"
         self.mod, self.last_control = {}, None
         self.per, self.pass_ms = 0, 0.0     # --mock-per / --mock-ms: frames per pass and ms per pass (0 = as before)
+        # Live speed switching, as the SD engine has it: the mock takes and echoes the same requests. Its "passes"
+        # get shorter by made-up factors, so a test (and a person) can see that a switch arrived. backend "coreml"
+        # stands in for a backend without any speed option. compile_s > 0 (--mock-compile): pretend torch.compile is
+        # on, and "compile" every option set that was not used yet for that many seconds.
+        self.backend, self.speed_cfg, self.speed_preset, self.compile_s = backend, SDConfig(), "base", 0.0
+        self.warm, self.calls, self.speed_log = {self._sig()}, 0, []
         torch.set_num_threads(1)            # its few tensor operations are tiny; a thread pool only adds waiting on a busy machine
+
+    def _sig(self):
+        c = self.speed_cfg
+        return (c.gen_scale, c.bank_kv, c.bank_pool, c.attn_down, c.deep_every > 1, c.roi)
+
+    def speed_info(self):
+        from .sd_engine import speed_view
+        d = {"backend": self.backend, "memory": self.backend != "coreml", "mock": True}
+        if self.backend == "coreml":
+            return d | {"presets": {}, "options": {}, "preset": "", "modified": False, "state": {}, "compile": ""}
+        return d | speed_view(self.speed_cfg, self.speed_preset) | {"compile": "default" if self.compile_s else ""}
+
+    def set_speed(self, want):
+        from .sd_engine import _STRUCT, apply_speed
+        if self.backend == "coreml":
+            return {"changed": False, "reset": False, "compile": False}
+        c = self.speed_cfg
+        before, soft = tuple(getattr(c, k) for k in _STRUCT), c.control_soft
+        want = apply_speed(c, want); self.speed_log.append(want)
+        if want.get("preset"):
+            self.speed_preset = want["preset"]
+        reset = tuple(getattr(c, k) for k in _STRUCT) != before
+        if reset:
+            self.reset()
+        return {"changed": reset or c.control_soft != soft, "reset": reset, "compile": bool(self.compile_s) and self._sig() not in self.warm}
+
+    def warmup(self):
+        time.sleep(self.compile_s); self.warm.add(self._sig())
+
+    def _pass_factor(self) -> float:
+        """Made-up: how much shorter a mock pass gets with the speed options (base 1; "fastest" about 0.4)."""
+        c, f = self.speed_cfg, 1.0
+        if self.backend == "coreml":
+            return 0.5
+        f *= 0.8 if c.bank_kv else 1.0
+        f *= 0.9 if c.control_every > 1 else 1.0
+        f *= 0.75 if c.gen_scale < 1 else 1.0
+        f *= 0.75 if c.deep_every > 1 else 1.0
+        if c.key_every > 1 and self.calls % c.key_every:       # an in-between frame: no "model pass"
+            f = 0.05
+        return f
 
     def frames_needed(self):
         return self.per if self.per else (1 if self.n_latents == 0 else 4 * self.cfg.chunk)
@@ -121,14 +183,15 @@ class MockEngine:
         self.mod = dict(mod)
 
     def reset(self):
-        self.n_latents = 0
+        self.n_latents = self.calls = 0
 
     def set_prompt(self, prompt, negative=""):
         self.prompt = prompt
 
     def step(self, frames):
         from .engine import Timings
-        t0 = time.perf_counter(); time.sleep(self.pass_ms / 1000 if self.pass_ms else 0.03 * self.cfg.steps)
+        t0 = time.perf_counter(); time.sleep((self.pass_ms / 1000 if self.pass_ms else 0.03 * self.cfg.steps) * self._pass_factor())
+        self.calls += 1
         mix = self.mod.get("mix", 0.0)
         out = frames.clone(); out[:, 2] = (out[:, 2] * 0.5 + 0.5 * self.mod.get("strength", self.cfg.strength)).clamp(0, 1)
         out[:, 0] = out[:, 0] * (1 - 0.8 * mix) + 0.8 * mix
@@ -140,6 +203,16 @@ class MockEngine:
         self.n_latents += max(1, frames.shape[0] // 4)
         tm = Timings(total=time.perf_counter() - t0, denoise=time.perf_counter() - t0, passes=self.cfg.steps)
         return out, tm
+
+
+def merge_config(pending: dict | None, m: dict) -> dict:
+    """A config message on top of one the worker has not picked up yet (it picks nothing up during a compile or a
+    backend load). Keys of the newer one win; two "speed" blocks are merged key by key, because the page sends
+    partial ones (one option at a time while other changes wait for Apply)."""
+    p = pending or {}
+    if isinstance(m.get("speed"), dict) and isinstance(p.get("speed"), dict):
+        m = {**m, "speed": {**p["speed"], **m["speed"]}}
+    return {**p, **m}
 
 
 class Session:
@@ -161,6 +234,15 @@ class Session:
         self.mod: dict = {}     # live modulation ("mod" messages), merged; mod_seq tells the worker it changed
         self.mod_seq = 0
         self.stats = {"latents": 0, "frames_in": 0, "frames_out": 0, "dropped": 0}
+        # Live speed switching. The engines by backend name; the page may switch between the names in `backends`
+        # (main() fills that in: on a Mac with the Core ML graphs, "torch" and "coreml"). A second backend is built
+        # the first time it is asked for and then kept, so going back is quick; both then hold their memory.
+        self.engines = {getattr(engine, "backend", "torch"): engine}
+        self.backends = list(self.engines)
+        self.make_backend = None            # name -> a new engine
+        self.speed_last: dict = {}          # what the last speed switch did and how long it took
+        self.compiling = False              # True while a speed switch compiles its mode (the worker cannot be stopped then)
+        self.out_t: deque = deque()         # (time, frames) of the last 3 s of output, for the fps in the frame header
         self.apply_prompt()
 
     # ---- prompt / config
@@ -185,7 +267,65 @@ class Session:
     def public_config(self) -> dict:
         c = dataclasses.asdict(self.engine.cfg)
         return {k: c[k] for k in EDITABLE if k in c} | {"style": self.style, "scene": self.scene, "prompt": self.prompt_text,
-                                                                 "preview": self.preview}
+                                                                 "preview": self.preview, "speed": self.speed_info()}
+
+    # ---- live speed switching
+    def speed_info(self) -> dict | None:
+        """What the page's Speed group shows; None for an engine that cannot switch anything while it streams."""
+        eng = self.engine
+        if not hasattr(eng, "speed_info"):
+            return None
+        return eng.speed_info() | {"backends": list(self.backends), "device": str(eng.device), "last": dict(self.speed_last)}
+
+    def _switch_backend(self, name: str):
+        """Make the engine of another backend the one that paints. The look settings go with it; each backend keeps
+        its own size and memory setting (the Core ML graphs are 512 x 512 and have no memory)."""
+        old, new = self.engine, self.engines.get(name)
+        if new is None:
+            new = self.make_backend(name)
+            self.engines[name] = new
+        for k in EDITABLE:
+            if k not in ("bank", "width", "height") and hasattr(old.cfg, k) and hasattr(new.cfg, k):
+                setattr(new.cfg, k, getattr(old.cfg, k))
+        self.engine = new
+        new.reset()
+        self.apply_prompt(self.prompt_text or None)
+        if hasattr(new, "apply_mod"):
+            new.apply_mod(dict(self.mod))
+
+    def _apply_speed(self, sp):
+        """The "speed" block of a config message, on the worker thread between two passes."""
+        if not isinstance(sp, dict):
+            return
+        t0, last = time.perf_counter(), {}
+        try:
+            b = sp.get("backend")
+            if isinstance(b, str) and b in self.backends and self.make_backend and b != getattr(self.engine, "backend", "torch"):
+                self._emit_text({"type": "speed", "busy": "backend", "backend": b})
+                self._switch_backend(b); last["backend"] = b
+            eng = self.engine
+            if hasattr(eng, "set_speed"):
+                r = eng.set_speed(sp)
+                last["reset"] = bool(r.get("reset"))
+                if r.get("compile") and hasattr(eng, "warmup"):
+                    # A new option set under torch.compile: compile it now and say how long it took, so that it does
+                    # not look like a stalled stream. warmup() ends with a reset and keeps the prompt.
+                    self._emit_text({"type": "speed", "busy": "compile"})
+                    self.compiling = True       # read by a connection that tries to take over meanwhile
+                    try:
+                        tc = time.perf_counter(); eng.warmup(); last["compile_s"] = round(time.perf_counter() - tc, 1)
+                    finally:
+                        self.compiling = False
+                    if getattr(eng, "_compile_failed", False):
+                        last["error"] = "torch.compile failed for this mode; the server now runs uncompiled"
+                    with self.lock:
+                        self.inbox.clear()          # camera frames that queued up meanwhile are old
+        except Exception as e:      # noqa: BLE001 - a failed switch must leave a stream that runs and a page that knows
+            import traceback; traceback.print_exc()
+            last["error"] = f"{type(e).__name__}: {e}"[:300]
+        last["s"] = round(time.perf_counter() - t0, 2)
+        self.speed_last = last
+        self.out_t.clear()                          # the fps in the frame header starts again for the new mode
 
     def set_mod(self, msg: dict):
         """Called from the socket for every "mod" message; the worker picks the result up before its next pass."""
@@ -201,6 +341,9 @@ class Session:
             self.sbs = bool(msg["sbs"]); self.inbox.clear()
         if msg.get("preview") in PREVIEWS:
             self.preview = msg["preview"]
+        if "speed" in msg:
+            self._apply_speed(msg["speed"])
+            cfg = self.engine.cfg           # the backend may have changed
         for k, cast in EDITABLE.items():
             if k not in msg or not hasattr(cfg, k):
                 continue
@@ -237,6 +380,7 @@ class Session:
     def start(self, loop, out_q):
         self.loop, self.out_q, self.running = loop, out_q, True
         self.inbox.clear(); self.engine.reset()
+        self.out_t.clear(); self.speed_last = {}
         with self.lock:                             # a new page starts clean: no modulation left over from the last one
             self.mod = {}; self.mod_seq += 1
         self.halt = threading.Event()               # this worker's own stop flag: a late thread can never be revived
@@ -283,9 +427,9 @@ class Session:
 
     def _work(self, halt):
         import torch
-        eng = self.engine
         mod_seen, mod_strength = -1, None
         while not halt.is_set():
+            eng = self.engine            # read every turn: a speed switch may have changed the backend
             with self.lock:
                 cfg_msg, self.pending_cfg = self.pending_cfg, None
                 reset, self.want_reset = self.want_reset, False
@@ -294,6 +438,7 @@ class Session:
             try:
                 if cfg_msg:
                     self._apply_config(cfg_msg)
+                    eng = self.engine
                 if reset:
                     eng.reset()
                 if cfg_msg:      # after the reset, so "need" is what the next pass really takes
@@ -344,6 +489,9 @@ class Session:
                 t_done = now_ms()
                 head = {"kind": "frame", "t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"],
                         "per": len(got), "need": self.need()}
+                fps = self._count_out(len(arr))
+                if fps:
+                    head["fps"] = fps
                 srv = {"rx": round(got[-1][2], 2), "q": round(t_take - got[-1][2], 2), "work": round(t_done - t_take, 2)}
                 for i, a in enumerate(arr):
                     self._emit_frame(dict(head, i=i), a, srv)
@@ -353,6 +501,16 @@ class Session:
                 eng.reset(); time.sleep(0.5)
                 if got:          # those frames are gone: say so, or the page waits for an answer that never comes
                     self._emit_text({"type": "ack", "t": got[-1][0], "need": self.need()})
+
+    def _count_out(self, n: int) -> float:
+        """Output frames per second over the last 3 s, as the server counts them (0 until there is a second of them).
+        With key frames the in-between frames count too: they are frames on the screen."""
+        now, q = time.perf_counter(), self.out_t
+        q.append((now, n))
+        while q and now - q[0][0] > 3.0:
+            q.popleft()
+        span = now - q[0][0]
+        return round(sum(k for _, k in list(q)[1:]) / span, 1) if span >= 1.0 else 0.0
 
     def _emit_frame(self, head: dict, arr: np.ndarray, srv: dict | None = None):
         from PIL import Image
@@ -430,7 +588,7 @@ def info(app) -> dict:
             "student": bool(getattr(eng, "lora_meta", {})), "layers": len(getattr(eng, "layer_ids", [])) or None,
             "sizes": ["512x512", "640x384", "768x448"] if app["args"].engine == "sd" else
                      (["832x480", "640x352"] if app["args"].engine.startswith("nano") else ["448x256", "640x352", "832x480"]),
-            "styles": app["styles"], "token_required": bool(app["token"]), "llm": llm_info(app),
+            "styles": app["styles"], "token_required": bool(app["token"]), "llm": llm_info(app), "speed": s.speed_info(),
             # The direct path. The ICE servers may hold TURN credentials: they are in the hello (after the token), never in /health.
             "rtc": {"available": app["rtc"]["available"], "why": app["rtc"]["why"], "ice_servers": app["rtc"]["ice_servers"],
                     "chunk": rtc.CHUNK}}
@@ -541,7 +699,9 @@ async def serve_socket(app, ws, origin: str | None = None, via: str = "ws"):
                 await asyncio.wait_for(old["done"].wait(), timeout=30)
             except asyncio.TimeoutError:
                 try:
-                    await ws.send_json({"type": "error", "code": "busy", "message": "The server is still finishing the previous stream. Try again in a moment."})
+                    why = ("The server is compiling a speed mode and cannot be interrupted (about 3 minutes on a T4, as measured at start-up). Try again then."
+                           if getattr(app["session"], "compiling", False) else "The server is still finishing the previous stream. Try again in a moment.")
+                    await ws.send_json({"type": "error", "code": "busy", "message": why})
                     await ws.close()
                 except Exception:
                     pass
@@ -579,7 +739,7 @@ async def serve_socket(app, ws, origin: str | None = None, via: str = "ws"):
         kind = m.get("type")
         if kind == "config":
             with s.lock:
-                s.pending_cfg = {**(s.pending_cfg or {}), **m}
+                s.pending_cfg = merge_config(s.pending_cfg, m)
         elif kind == "mod":
             s.set_mod(m)
         elif kind == "reset":
@@ -809,6 +969,9 @@ def main():
     ap.add_argument("--site", default="https://grassyhilltop.github.io/electricsheep/docs/studio.html", help="the studio page, for the link printed with --relay")
     ap.add_argument("--mock-per", type=int, default=0, help="mock engine: camera frames per pass (1 behaves like sd)")
     ap.add_argument("--mock-ms", type=float, default=0, help="mock engine: ms per pass")
+    ap.add_argument("--mock-compile", type=float, default=0, metavar="SECONDS",
+                    help="mock engine: behave as with --compile, and take this long to 'compile' each speed mode not used before")
+    ap.add_argument("--mock-backends", action="store_true", help="mock engine: offer a second backend ('coreml', without speed options) to switch to")
     llm_arguments(ap)
     args = ap.parse_args()
 
@@ -844,8 +1007,23 @@ def main():
     app["current"], app["takeover"] = None, asyncio.Lock()
     app["origins"] = {o.strip().rstrip("/") for o in args.origins.split(",") if o.strip()}
     app["session"] = Session(engine, args)
+    sess: Session = app["session"]
     if args.engine == "mock":
-        engine.per, engine.pass_ms = args.mock_per, args.mock_ms
+        engine.per, engine.pass_ms, engine.compile_s = args.mock_per, args.mock_ms, args.mock_compile
+        if args.mock_backends:
+            def mock_backend(name):
+                e = MockEngine(dataclasses.replace(engine.cfg), backend=name); e.lora_meta = {}
+                e.per, e.pass_ms = args.mock_per, args.mock_ms
+                return e
+            sess.backends, sess.make_backend = ["torch", "coreml"], mock_backend
+    if args.engine == "sd":
+        # On a Mac that has the Core ML graphs the page may switch between them and PyTorch while it streams. The
+        # other backend is loaded when it is first asked for. Never run on a Mac.
+        from . import sd_coreml
+        cur = getattr(engine, "backend", "torch")
+        if cur == "coreml" or sd_coreml.available()[0]:
+            sess.backends = ["torch", "coreml"]
+            sess.make_backend = lambda name: build_engine(argparse.Namespace(**{**vars(args), "sd_backend": name}))
     app["counts"] = {"ws_in": 0, "ws_out": 0, "direct_in": 0, "direct_out": 0}
     ok = rtc.AVAILABLE and not args.no_rtc
     app["rtc"] = {"available": ok, "why": "" if ok else ("switched off with --no-rtc" if args.no_rtc else rtc.WHY_NOT),

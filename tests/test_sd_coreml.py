@@ -1,6 +1,8 @@
 """The Core ML backend of the SD-Turbo engine (cosmos_stream/sd_coreml.py), without a Mac and without coremltools.
 
     python tests/test_sd_coreml.py
+    python tests/test_sd_coreml.py --export     only the export check: needs the real coremltools and torch.jit.trace
+                                                (torch 2.5.1 + coremltools 9.0 + diffusers 0.30, as in venv-mlsd)
 
 What stands in for the real thing:
   * `coremltools`: a small module put into sys.modules. Its CompiledMLModel.predict() refuses any call whose input
@@ -9,10 +11,11 @@ What stands in for the real thing:
   * the packages on disk: empty folders with the real names, and a registry.json in the converter's layout.
   * the networks: simple arithmetic, so the test can redo the whole pass in numpy and compare.
   * the tokenizer and the depth estimator: small stand-ins.
+The speed options are tested the same way: which graphs are called on which frame, with what, and what comes back.
 So this checks our side: the pass around the graphs, the feeds, the config limits, the prompt path, the server
 plumbing. It cannot check that the real packages on the Mac have these names, or anything about speed or pictures.
 """
-import argparse, asyncio, importlib.machinery, io, json, os, struct, sys, tempfile, time, types, zlib
+import argparse, asyncio, importlib.machinery, io, json, os, shutil, struct, sys, tempfile, time, types, zlib
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +33,56 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
+# ---------------------------------------------------------------- --export: the real converter on tiny random networks
+if "--export" in sys.argv:
+    # Run with the converter's versions (torch 2.5.1, coremltools 9.0, diffusers 0.30). Conversion works on Linux;
+    # loading and running a package does not, so this checks what was written, not what it computes.
+    import coremltools as ct
+    from diffusers import AutoencoderTiny, ControlNetModel, UNet2DConditionModel
+    from cosmos_stream import sd_coreml
+    torch.manual_seed(0)
+    kw = dict(block_out_channels=(32, 64), layers_per_block=1, cross_attention_dim=32, attention_head_dim=4, norm_num_groups=8,
+              down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"))
+    unet = UNet2DConditionModel(sample_size=16, in_channels=4, out_channels=4, up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"), **kw).eval()
+    cn = ControlNetModel(in_channels=4, conditioning_embedding_out_channels=(8, 16, 32, 32), **kw).eval()
+    tae = AutoencoderTiny(encoder_block_out_channels=(8, 8, 8, 8), decoder_block_out_channels=(8, 8, 8, 8), num_encoder_blocks=(1, 1, 1, 1),
+                          num_decoder_blocks=(1, 1, 1, 1)).eval()
+    out = tempfile.mkdtemp(prefix="sdexport_")
+    made = sd_coreml.export_size(128, mix_dir=out, functions=("depth", "none"), parts={"unet": unet, "cn": cn, "tae": tae})
+
+    def io(path):
+        spec = ct.models.MLModel(path, skip_model_load=True).get_spec()
+        fns = spec.description.functions
+        if fns:
+            return {f.name: ({i.name: tuple(i.type.multiArrayType.shape) for i in f.input}, [o.name for o in f.output]) for f in fns}
+        d = spec.description
+        return {None: ({i.name: tuple(i.type.multiArrayType.shape) for i in d.input}, [o.name for o in d.output])}
+
+    names = sorted(os.listdir(out))
+    check("export: three packages with the names the backend looks for, and nothing else left behind",
+          names == ["SDTurbo_Step_depth_128.mlpackage", "TAESD_decoder_128.mlpackage", "TAESD_encoder_128.mlpackage"], str(names))
+    st = io(made["step"])
+    check("export: the step package has functions depth and none", sorted(st) == ["depth", "none"], str(sorted(st)))
+    check("export: function depth takes x_t, timestep, coef, text, cond_depth, scale_depth at the new size and gives x0",
+          st["depth"] == ({"x_t": (1, 4, 16, 16), "timestep": (1,), "coef": (2,), "encoder_hidden_states": (1, 77, 32),
+                           "cond_depth": (1, 3, 128, 128), "scale_depth": (1,)}, ["x0"]), str(st["depth"]))
+    check("export: function none has no control inputs", sorted(st["none"][0]) == ["coef", "encoder_hidden_states", "timestep", "x_t"])
+    check("export: TAESD encoder image -> latent, decoder latent -> image, at the new size",
+          io(made["encoder"])[None] == ({"image": (1, 3, 128, 128)}, ["latent"]) and io(made["decoder"])[None] == ({"latent": (1, 4, 16, 16)}, ["image"]))
+    f = sd_coreml.find_models(out, out + "/none")
+    check("export: find_models lists the new size (not usable alone: the 512 px packages are still needed)",
+          128 in f["sizes"] and f["sizes"][128]["depth_fn"] == "depth" and f["kind"] is None, str(f["sizes"]))
+    for bad in (100, 2048):
+        try:
+            sd_coreml.export_size(bad, mix_dir=out, parts={"unet": unet, "cn": cn, "tae": tae}); r = False
+        except SystemExit as e:
+            r = "multiple of 64" in str(e)
+        check(f"export: size {bad} is refused with the reason", r)
+    import shutil
+    shutil.rmtree(out, ignore_errors=True)
+    print(f"\n{'FAILED: ' + str(len(FAILS)) if FAILS else 'all passed'}")
+    sys.exit(1 if FAILS else 0)
+
 # ---------------------------------------------------------------- the module imports with no coremltools around
 real_ct = "coremltools" in sys.modules
 from cosmos_stream import sd_coreml                                   # noqa: E402
@@ -40,6 +93,10 @@ check("the module imports without importing coremltools", real_ct or "coremltool
 # ---------------------------------------------------------------- the stand-in for coremltools
 IMG, LAT, TXT = (1, 3, 512, 512), (1, 4, 64, 64), (1, 77, 1024)
 STEP_BASE = {"x_t": LAT, "timestep": (1,), "coef": (2,), "encoder_hidden_states": TXT}
+
+RES = [(320, 64), (320, 64), (320, 64), (320, 32), (640, 32), (640, 32), (640, 16), (1280, 16), (1280, 16),
+       (1280, 8), (1280, 8), (1280, 8), (1280, 8)]              # convert_mix.py: RES_SHAPES
+RES_N = [f"additional_residual_{i}" for i in range(13)]
 
 
 def step_spec(fn):
@@ -57,11 +114,22 @@ SPECS = {       # package name -> function -> (inputs {name: shape}, output name
     "SDTurboDepthCN_fused_512": {None: ({"image": IMG, "controlnet_cond": IMG, "encoder_hidden_states": TXT, "timestep": (1,),
                                          "noise": LAT, "coef": (2,), "scale": (1,)}, "out_image")},
 }
+for S_ in (384, 320, 256, 192):                                 # graph sets for other sizes (export_size's names)
+    img_, lat_ = (1, 3, S_, S_), (1, 4, S_ // 8, S_ // 8)
+    SPECS[f"TAESD_encoder_{S_}"] = {None: ({"image": img_}, "latent")}
+    SPECS[f"TAESD_decoder_{S_}"] = {None: ({"latent": lat_}, "image")}
+    SPECS[f"SDTurbo_Step_depth_{S_}"] = {"depth": ({"x_t": lat_, "timestep": (1,), "coef": (2,), "encoder_hidden_states": TXT,
+                                                    "cond_depth": img_, "scale_depth": (1,)}, "x0")}
+SPECS["ControlNet_depth_512"] = {None: ({"sample": LAT, "timestep": (1,), "encoder_hidden_states": TXT, "controlnet_cond": IMG,
+                                         "conditioning_scale": (1,)}, RES_N)}
+SPECS["SDTurbo_ControlUNet_512"] = {None: ({"sample": LAT, "timestep": (1,), "encoder_hidden_states": TXT}
+                                           | {n: (1, c, h, h) for n, (c, h) in zip(RES_N, RES)}, "noise_pred")}
 CALLS, COMPILES, LOADS = [], [], []
 
 
 def net_enc(image):
-    z = image.reshape(1, 3, 64, 8, 64, 8).mean((3, 5))
+    L = image.shape[-1] // 8
+    z = image.reshape(1, 3, L, 8, L, 8).mean((3, 5))
     return np.concatenate([z, z.mean(1, keepdims=True)], 1).astype(np.float32)
 
 
@@ -72,9 +140,25 @@ def net_dec(latent):
 def net_eps(x_t, t, emb, conds):
     """conds: list of (cond image, scale). A made-up network: every input moves the result."""
     e = 0.5 * x_t + 0.05 * t / 1000 + 0.3 * float(emb.mean()) + 0.2 * float(np.abs(emb[0, :8]).mean())
+    L = x_t.shape[-1]
     for cond, scale in conds:
-        e = e + scale * 0.4 * cond.reshape(1, 3, 64, 8, 64, 8).mean((1, 3, 5))[:, None]
+        e = e + scale * 0.4 * cond.reshape(1, 3, L, 8, L, 8).mean((1, 3, 5))[:, None]
     return e.astype(np.float32)
+
+
+def net_cn(cond, scale):
+    """A made-up ControlNet: residual 0 carries what net_eps adds for a control, the others a small multiple of it."""
+    base = scale * 0.4 * cond.reshape(1, 3, 64, 8, 64, 8).mean((1, 3, 5))[:, None]
+    out = {}
+    for i, (c, h) in enumerate(RES):
+        k = 64 // h
+        b = base.reshape(1, 1, h, k, h, k).mean((3, 5))
+        out[RES_N[i]] = np.ascontiguousarray(np.broadcast_to(b * (1.0 if i == 0 else 0.01 * i), (1, c, h, h))).astype(np.float32)
+    return out
+
+
+def net_cunet(x_t, t, emb, res):
+    return (net_eps(x_t, t, emb, []) + res[RES_N[0]][:, :1]).astype(np.float32)
 
 
 def net_x0(x_t, t, coef, emb, conds):
@@ -107,10 +191,14 @@ class FakeCompiled:
                 raise RuntimeError(f"{self.name}[{self.fn}].{k}: got {type(a).__name__} {getattr(a, 'shape', None)} {getattr(a, 'dtype', None)}")
         CALLS.append((self.name, self.fn, {k: v.copy() for k, v in feed.items()}))
         f = feed
-        if self.name == "TAESD_encoder_512":
+        if self.name.startswith("TAESD_encoder"):
             y = net_enc(f["image"])
-        elif self.name == "TAESD_decoder_512":
+        elif self.name.startswith("TAESD_decoder"):
             y = net_dec(f["latent"])
+        elif self.name.startswith("ControlNet"):
+            return net_cn(f["controlnet_cond"], float(f["conditioning_scale"][0]))
+        elif self.name.startswith("SDTurbo_ControlUNet"):
+            y = net_cunet(f["sample"], float(f["timestep"][0]), f["encoder_hidden_states"], f)
         elif self.name == "TextEncoder_sdturbo":
             y = net_text(f["input_ids"])
         elif self.name.startswith("SDTurbo_Step"):
@@ -484,7 +572,296 @@ check("server worker: output frames are 512 x 512 with timings", bool(frames_out
 check("server worker: the depth preview is sent (256 px wide)", len(controls) == 2 and controls[0][1].width == 256)
 check("server worker: the live strength reached the step graph", bool(calls("SDTurbo_Step")) and calls("SDTurbo_Step")[-1][2]["timestep"][0] == 599)
 
-import shutil                                                          # noqa: E402
+
+# ================================================================ speed options (docs/COREML.md has the table)
+# MIX has only what Diffusion Studio's step route needs. MIX3 also has the split packages and sets for 384, 320 and 256 px.
+MIX3 = f"{TMP}/mix3"
+for n in ("SDTurbo_Step_depth_canny_512", "TAESD_encoder_512", "TAESD_decoder_512", "TextEncoder_sdturbo", "ControlNet_depth_512",
+          "SDTurbo_ControlUNet_512") + tuple(f"{k}_{S_}" for S_ in (384, 320, 256) for k in ("SDTurbo_Step_depth", "TAESD_encoder", "TAESD_decoder")):
+    package(f"{MIX3}/{n}.mlpackage")
+package(f"{MIX3}/SDTurbo_Step_depth_448.mlpackage")           # a step package without its TAESD pair: not a usable size
+shutil.copy(f"{MIX}/registry.json", f"{MIX3}/registry.json")
+f3 = find_models(MIX3, EMPTY)
+check("find_models: the split packages and the sets for other sizes are listed; a set without TAESD is not",
+      f3["split"] and sorted(f3["sizes"]) == [256, 320, 384] and f3["sizes"][384]["depth_fn"] == "depth" and f3["depth_fn"] == "depth", str(f3["sizes"]))
+check("find_models: a folder with the 512 px packages only has no split route and no other size", found["split"] is None and found["sizes"] == {})
+
+PROMPT = "a watercolor painting of a room"
+gsm = torch.Generator().manual_seed(11)
+SMOOTH = torch.nn.functional.interpolate(torch.rand(1, 3, 16, 17, generator=gsm), size=(512, 544), mode="bicubic").clamp(0, 1)
+FA, FB, FC = (SMOOTH[:, :, :, 6 * k:6 * k + 512].contiguous() for k in (0, 1, 2))          # a textured picture sliding 6 px per frame
+
+
+def eng_for(mix, **cfg):
+    kw = {k: cfg.pop(k) for k in ("split", "depth") if k in cfg}
+    e = engine(mix=mix, legacy=EMPTY, config=SDConfig(**cfg), **kw)
+    e.set_prompt(PROMPT)
+    return e
+
+
+def names():
+    return [c[0] + (f"[{c[1]}]" if c[1] else "") for c in CALLS if not c[0].startswith("TextEncoder")]
+
+
+E3 = ["TAESD_encoder_512", "SDTurbo_Step_depth_canny_512[depth]", "TAESD_decoder_512"]
+base = eng_for(MIX)
+base_out, _ = base.step(FA)
+check("the same picture as before the speed options were added (default config)", torch.equal(eng_for(MIX3).step(FA)[0], base_out))
+
+# ---- skip_similar
+e = eng_for(MIX, skip_similar=0.02); CALLS.clear()
+o1, t1 = e.step(FA); n1 = len(CALLS)
+o2, t2 = e.step(FA)
+check("skip_similar: a frame that did not change is answered with the last picture and no Core ML call",
+      n1 == 3 and len(CALLS) == 3 and t2.skips == 1 and t2.passes == 0 and torch.equal(o1, o2) and e.n_latents == 2 and torch.equal(o1, base_out))
+o3, t3 = e.step(FB)
+check("skip_similar: a frame that moved is painted", t3.passes == 1 and t3.skips == 0 and len(CALLS) == 6 and not torch.equal(o3, o1))
+e.cfg.skip_max = 2; e.reset(); CALLS.clear()
+sk = [e.step(FA)[1].skips for _ in range(5)]
+check("skip_similar: never more than skip_max frames in a row", sk == [0, 1, 1, 0, 1], str(sk))
+check("skip_similar: the counters reach the frame header", "skips" in t2.as_ms() and t2.as_ms()["skips"] == 1)
+
+# ---- key frames and warping
+e = eng_for(MIX, key_every=2)
+check("warp_to before the first painted frame gives None", e.warp_to(FA[0]) is None)
+CALLS.clear()
+k1, t1 = e.step(FA); n1 = len(CALLS)
+k2, t2 = e.step(FB)
+check("key_every 2: the second frame is the first one warped: no Core ML call, counted as a warp",
+      n1 == 3 and len(CALLS) == 3 and t2.warps == 1 and t2.passes == 0 and t2.as_ms()["post"] > 0 and tuple(k2.shape) == (1, 3, 512, 512))
+inner = (slice(None), slice(None), slice(32, 480), slice(32, 474))
+moved = torch.roll(k1, -6, dims=3)                             # the picture slid 6 px to the left between the frames
+d_moved, d_still = (k2 - moved)[inner].abs().mean().item(), (k2 - k1)[inner].abs().mean().item()
+check("key_every 2: the warped frame follows the camera's motion (closer to the painted frame moved 6 px than to it unmoved)",
+      d_moved < 0.5 * d_still, f"moved {d_moved:.4f} still {d_still:.4f}")
+k3, t3 = e.step(FC)
+check("key_every 2: the third frame is painted again", t3.passes == 1 and t3.warps == 0 and len(CALLS) == 6)
+w = e.warp_to(FB[0])
+check("warp_to (for a server thread): a [3,512,512] picture from the stored key frame, without a pass", tuple(w.shape) == (3, 512, 512) and len(CALLS) == 6)
+e.set_prompt("another prompt"); CALLS.clear(); _, t4 = e.step(FA)
+check("key_every: a new prompt paints at once, it is never warped from the old picture", t4.passes == 1 and t4.warps == 0)
+e = eng_for(MIX, key_every=2, flow="none"); e.step(FA); CALLS.clear(); kf, tf = e.step(FB)
+check("key_every with flow none: the local colour fit, no flow, no pass", tf.warps == 1 and not CALLS and float(kf.min()) >= 0 and float(kf.max()) <= 1)
+e = eng_for(MIX, key_every=3); CALLS.clear()
+kinds = [("w" if e.step(f)[1].warps else "p") for f in (FA, FB, FC, FA, FB, FC)]
+check("key_every 3: one painted frame, two warped", kinds == ["p", "w", "w", "p", "w", "w"], str(kinds))
+
+# ---- depth_every, and control_every without the split packages
+e = eng_for(MIX, depth_every=2); CALLS.clear()
+dc = []
+for f in (FA, FB, FC, FA):
+    e.step(f); dc.append(e.depth.calls)
+conds = [c[2]["cond_depth"] for c in calls("SDTurbo_Step")]
+check("depth_every 2: the depth estimate runs on every other frame and the map is held in between",
+      dc == [1, 1, 2, 2] and np.array_equal(conds[0], conds[1]) and not np.array_equal(conds[1], conds[2]) and len(conds) == 4, str(dc))
+e = eng_for(MIX, control_every=2); CALLS.clear()
+dc, tms = [], []
+for f in (FA, FB, FC):
+    tms.append(e.step(f)[1]); dc.append(e.depth.calls)
+check("control_every 2 without the split packages: the step graph runs every frame, the depth map is held on every other one",
+      names() == E3 * 3 and dc == [1, 1, 2] and [t.control for t in tms] == [1, 1, 1] and [t.depth for t in tms] == [1, 0, 1], f"{names()} {dc}")
+ramp = torch.linspace(0, 1, 512).view(1, 1, 1, 512).expand(1, 1, 512, 512).contiguous()
+e = eng_for(MIX, control_every=2); CALLS.clear()
+e.step(FA, ramp); e.step(FB, ramp.flip(-1))
+conds = [c[2]["cond_depth"] for c in calls("SDTurbo_Step")]
+check("control_every without the split packages: depth supplied by the page is never held", not np.array_equal(conds[0], conds[1]))
+
+# ---- control_every with the split packages
+e = eng_for(MIX3, control_every=2); CALLS.clear()
+s1, t1 = e.step(FA); n_first = names()
+s2, t2 = e.step(FB); n_second = names()[len(n_first):]
+s3, t3 = e.step(FC); n_third = names()[len(n_first) + len(n_second):]
+check("control_every 2 with the split packages: ControlNet graph + UNet graph on the first frame, the UNet graph alone on the next",
+      n_first == ["TAESD_encoder_512", "ControlNet_depth_512", "SDTurbo_ControlUNet_512", "TAESD_decoder_512"]
+      and n_second == ["TAESD_encoder_512", "SDTurbo_ControlUNet_512", "TAESD_decoder_512"] and n_third == n_first, f"{n_first} {n_second}")
+check("control_every 2: counters say one ControlNet pass and one depth estimate per two frames",
+      [t.control for t in (t1, t2, t3)] == [1, 0, 1] and [t.depth for t in (t1, t2, t3)] == [1, 0, 1] and [t.passes for t in (t1, t2, t3)] == [1, 1, 1])
+u = calls("SDTurbo_ControlUNet")
+check("control_every 2: the held frame's UNet gets the very residuals of the frame before",
+      all(np.array_equal(u[0][2][n], u[1][2][n]) for n in RES_N) and not np.array_equal(u[1][2][RES_N[0]], u[2][2][RES_N[0]]))
+check("the split route gives the fused route's picture (first frame)", torch.allclose(s1, base_out, atol=1e-5), f"{(s1 - base_out).abs().max():.2e}")
+e.apply_mod({"control_scale": 0.5}); CALLS.clear(); e.step(FA); e.step(FB)
+cn_calls = calls("ControlNet")
+check("control_every: a changed control scale is not served from held residuals", len(cn_calls) >= 1 and abs(cn_calls[0][2]["conditioning_scale"][0] - 0.5) < 1e-6)
+e.apply_mod({})
+e = eng_for(MIX3, control_every=2, split="off"); CALLS.clear(); e.step(FA); e.step(FB)
+check("split off: the fused step graph on every frame even though the split packages are there", names() == E3 * 2)
+loaded = eng_for(MIX3)
+check("the split packages and the other sizes are not loaded until an option needs them", sorted(loaded.graphs.models) == ["dec", "enc", "step:depth", "text"]
+      and loaded.graphs.loaded_later == [], str(sorted(loaded.graphs.models)))
+
+# ---- control softness
+e = eng_for(MIX3, control_soft=0.5); CALLS.clear()
+so, _ = e.step(FA)
+u, c = calls("SDTurbo_ControlUNet")[0][2], calls("ControlNet")[0][2]
+want_w = [0.25 ** ((12 - i) / 12) for i in range(12)] + [1.0]
+raw = net_cn(c["controlnet_cond"], 1.0)
+check("control_soft 0.5 with the split packages: each residual is weighted, 0.25 at the finest rising to 1 at the mid block",
+      all(np.allclose(u[n], raw[n] * w, atol=1e-6) for n, w in zip(RES_N, want_w)))
+plain_cond = calls("SDTurbo_Step")[0][2]["cond_depth"] if calls("SDTurbo_Step") else FA[0].mean(0, keepdim=True)[None].expand(-1, 3, -1, -1).numpy()
+check("control_soft: the depth map is blurred (8 px) before the ControlNet sees it", np.abs(c["controlnet_cond"] - plain_cond).mean() > 1e-3
+      and abs(float(c["controlnet_cond"].mean()) - float(plain_cond.mean())) < 1e-3)
+img_fed = calls("TAESD_encoder")[0][2]["image"]
+check("control_soft: the start picture is blurred too", np.abs(img_fed - (FA * 2 - 1).numpy()).mean() > 1e-3)
+e = eng_for(MIX, control_soft=0.5); CALLS.clear(); e.step(FA)
+check("control_soft without the split packages: the fused graph with a blurred map (the residual fade is left out)",
+      names() == E3 and np.abs(calls("SDTurbo_Step")[0][2]["cond_depth"] - c["controlnet_cond"]).max() < 1e-6)
+e = eng_for(MIX3); e.step(FA); e.apply_mod({"control_soft": 1.0}); CALLS.clear(); e.step(FA)
+u = calls("SDTurbo_ControlUNet")[0][2]
+check("control_soft 1 as live modulation: only the mid block's residual is left", not any(u[n].any() for n in RES_N[:12]) and u[RES_N[12]].any())
+e = eng_for(MIX3, control_blocks="coarse"); CALLS.clear(); e.step(FA)
+u = calls("SDTurbo_ControlUNet")[0][2]
+check("control_blocks coarse: the residuals at 64 and 32 latents are zero, the others are kept",
+      not any(u[RES_N[i]].any() for i in range(6)) and all(u[RES_N[i]].any() for i in range(6, 13)))
+
+# ---- paint small, show large
+e = eng_for(MIX, gen_scale=0.75, upscale="guided")
+check("gen_scale without graphs for the smaller size: set back to 1, so the page is told", e.cfg.gen_scale == 1.0 and torch.equal(e.step(FA)[0], base_out))
+e = eng_for(MIX3, gen_scale=0.75, upscale="bilinear"); CALLS.clear()
+g1, tg = e.step(FA)
+check("gen_scale 0.75: encoder, step graph and decoder of the 384 px set run, and the picture comes back at 512",
+      names() == ["TAESD_encoder_384", "SDTurbo_Step_depth_384[depth]", "TAESD_decoder_384"] and tuple(g1.shape) == (1, 3, 512, 512)
+      and e.cfg.gen_scale == 0.75 and e.graphs.loaded_later == ["the 384 px graphs"], str(names()))
+fed = calls("SDTurbo_Step")[0][2]
+eps48 = torch.randn((1, 4, 48, 48), generator=torch.Generator().manual_seed(0)).numpy()
+small = torch.nn.functional.interpolate(FA, size=(384, 384), mode="bilinear", antialias=True)
+z48 = net_enc((small * 2 - 1).numpy())
+check("gen_scale: the small pass is the same maths on a 48 x 48 latent with its own fixed noise",
+      np.abs(fed["x_t"] - (ca * z48 + cb * eps48)).max() < 1e-4 and tuple(fed["cond_depth"].shape) == (1, 3, 384, 384) and tuple(e.last_control.shape) == (1, 3, 384, 384))
+dec = np.clip(net_dec(net_x0(fed["x_t"], 799, fed["coef"], fed["encoder_hidden_states"], [(fed["cond_depth"], 1.0)])) / 2 + 0.5, 0, 1)
+up = torch.nn.functional.interpolate(torch.from_numpy(dec), size=(512, 512), mode="bilinear")
+check("upscale bilinear: the decoded 384 px picture, enlarged", (g1 - up).abs().max() < 1e-4)
+e.cfg.upscale = "guided"; g2, _ = e.step(FA)
+check("upscale guided: a 512 px picture in 0..1 that differs from the bilinear one (the camera's fine detail is added)",
+      tuple(g2.shape) == (1, 3, 512, 512) and float(g2.min()) >= 0 and float(g2.max()) <= 1 and (g2 - g1).abs().max() > 1e-3)
+e.cfg.upscale = "latent"; CALLS.clear(); g3, _ = e.step(FA)
+check("upscale latent: the 48 x 48 latent is enlarged and decoded by the 512 px decoder",
+      names() == ["TAESD_encoder_384", "SDTurbo_Step_depth_384[depth]", "TAESD_decoder_512"] and tuple(calls("TAESD_decoder")[0][2]["latent"].shape) == (1, 4, 64, 64))
+e.cfg.upscale = "model"; e.step(FA)
+check("upscale model: not used here, bicubic takes its place", e.cfg.upscale == "bicubic")
+e = eng_for(MIX3, gen_scale=0.625, upscale="guided"); CALLS.clear(); e.step(FA)
+check("gen_scale 0.625 uses the 320 px set", names()[0] == "TAESD_encoder_320" and e.cfg.gen_scale == 0.625)
+e = eng_for(MIX3, gen_scale=0.5, upscale="guided")
+check("gen_scale 0.5 (256 px) works too when that set is there", e.cfg.gen_scale == 0.5)
+e = eng_for(MIX3, gen_scale=0.75, upscale="guided", key_every=2, skip_similar=0.02); CALLS.clear()
+kinds = []
+for f in (FA, FB, FC, FC):
+    t = e.step(f)[1]; kinds.append("s" if t.skips else ("w" if t.warps else "p"))
+check("gen_scale + key_every + skip_similar together: painted small, warped, painted, skipped", kinds == ["p", "w", "p", "s"] and len(CALLS) == 6, str(kinds))
+
+# ---- region of interest
+e = eng_for(MIX, roi=256)
+check("roi without 256 px graphs: switched off, so the page is told", e.cfg.roi == 0)
+e = eng_for(MIX3, roi=256); CALLS.clear()
+r1, tr1 = e.step(FA)
+FP = FA.clone(); FP[:, :, 200:264, 200:264] = 1 - FP[:, :, 200:264, 200:264]
+n_full = names(); r2, tr2 = e.step(FP); n_roi = names()[len(n_full):]
+check("roi 256: the first frame is a full pass", n_full == E3 and tr1.rois == 0)
+check("roi 256: a small change repaints one 256 px square with the 256 px graphs",
+      n_roi == ["TAESD_encoder_256", "SDTurbo_Step_depth_256[depth]", "TAESD_decoder_256"] and tr2.rois == 1 and tr2.passes == 1, str(n_roi))
+diff = (r2 - r1).abs().amax(1)[0]
+ys, xs = torch.nonzero(diff > 1e-6, as_tuple=True)
+check("roi 256: the picture changes only inside a square around the change, which it covers",
+      len(ys) > 0 and int(ys.max()) - int(ys.min()) < 256 and int(xs.max()) - int(xs.min()) < 256 and int(ys.min()) <= 200 and int(ys.max()) >= 263, f"{ys.min()} {ys.max()} {xs.min()} {xs.max()}")
+fed = calls("SDTurbo_Step")[-1][2]
+check("roi 256: the square's noise and depth are cut from the whole frame's", any(
+    np.array_equal(fed["x_t"] - ca * net_enc(calls("TAESD_encoder_256")[-1][2]["image"]), cb * eps[:, :, y:y + 32, x:x + 32])
+    or np.allclose(fed["x_t"] - ca * net_enc(calls("TAESD_encoder_256")[-1][2]["image"]), cb * eps[:, :, y:y + 32, x:x + 32], atol=1e-5)
+    for y in range(0, 33, 1) for x in range(0, 33, 1)))
+CALLS.clear(); r3, tr3 = e.step(FP)
+check("roi: a frame in which nothing changed costs no pass", not CALLS and tr3.skips == 1 and torch.equal(r3, r2))
+CALLS.clear(); r4, tr4 = e.step(FB)
+check("roi: when the whole picture moved, a full pass", names() == E3 and tr4.rois == 0)
+
+# ---- options a compiled graph cannot follow, and the presets
+e = eng_for(MIX, deep_every=2, attn_down=2, control_half=True, compile="default")
+check("deep_every, attn_down, control_half, compile: set back to off", (e.cfg.deep_every, e.cfg.attn_down, e.cfg.control_half, e.cfg.compile) == (1, 1, False, ""))
+e = eng_for(MIX, preset="fastest")
+check("preset fastest with the 512 px packages only: skip_similar, control_every 2 and depth_size 266 stay; paint-small and deep_every go",
+      (e.cfg.skip_similar, e.cfg.control_every, e.cfg.depth_size, e.cfg.gen_scale, e.cfg.upscale, e.cfg.deep_every, e.cfg.attn_down) == (0.02, 2, 266, 1.0, "", 1, 1), str(e.cfg))
+CALLS.clear(); e.step(FA); e.step(FB)
+check("preset fastest there still paints, and the depth estimator gets the smaller input size", names() == E3 * 2 and e.depth.size == 266)
+e = eng_for(MIX3, preset="fastest"); CALLS.clear(); e.step(FA)
+check("preset fastest with every package: painted at 384 px and enlarged with the camera as guide",
+      e.cfg.gen_scale == 0.75 and e.cfg.upscale == "guided" and names()[0] == "TAESD_encoder_384")
+e = eng_for(MIX, preset="fast"); pf, _ = e.step(FA)
+check("preset fast: the picture is the plain picture", torch.equal(pf, base_out))
+e.compile(); e.warmup()
+check("compile() and warmup() are harmless here", e.cfg.compile == "")
+
+# ---- what the page is told, and live switching
+e = eng_for(MIX)
+si = e.speed_info()
+check("speed_info: backend, no memory, no compile", si["backend"] == "coreml" and si["memory"] is False and si["compile"] == "")
+if si["options"]:
+    check("speed_info with the 512 px packages only: gen_scale, deep_every and roi are fixed; key_every and control_every can be switched",
+          si["options"]["gen_scale"] == [1.0] and si["options"]["deep_every"] == [1] and si["options"]["roi"] == [0]
+          and si["options"]["key_every"] == [1, 2, 3] and si["options"]["control_every"] == [1, 2, 3], str(si["options"]))
+    check("speed_info: the presets are shown as this backend runs them", si["presets"]["fastest"]["gen_scale"] == 1.0 and si["presets"]["fastest"]["deep_every"] == 1
+          and si["presets"]["fastest"]["control_every"] == 2 and si["preset"] == "base")
+    check("speed_info: one line per option on how it runs here", "works" in si["notes"]["key_every"] and "--export 384" in si["notes"]["gen_scale"]
+          and "holds the depth map" in si["notes"]["control_every"])
+    r = e.set_speed({"preset": "fastest", "key_every": 2})
+    check("set_speed: preset fastest + key_every 2 is taken, cut down to what runs, and starts the stream afresh",
+          r == {"changed": True, "reset": True, "compile": False} and e.cfg.key_every == 2 and e.cfg.control_every == 2 and e.cfg.gen_scale == 1.0
+          and e.cfg.deep_every == 1 and e.n_latents == 0, f"{r} {e.cfg.gen_scale} {e.cfg.deep_every}")
+    si = e.speed_info()
+    check("speed_info after it: preset fastest, key_every 2 in the state", si["preset"] == "fastest" and si["state"]["key_every"] == 2 and si["state"]["gen_scale"] == 1.0)
+    e.step(FA); CALLS.clear(); _, t = e.step(FB)
+    check("after the live switch the second frame is warped", t.warps == 1 and not CALLS)
+    r = e.set_speed({"control_soft": 0.4})
+    check("set_speed: control_soft alone changes without a reset", r["changed"] and not r["reset"] and e.cfg.control_soft == 0.4 and e.n_latents == 2)
+    r = e.set_speed({"preset": "base"})
+    check("set_speed: back to base switches all of it off", e.cfg.skip_similar == 0 and e.cfg.control_every == 1 and e.speed_info()["preset"] == "base")
+    e3 = eng_for(MIX3); si3 = e3.speed_info()
+    check("speed_info with every package: gen_scale 0.75 and 0.625 and roi 256 can be chosen",
+          si3["options"]["gen_scale"] == [1.0, 0.75, 0.625] and si3["options"]["roi"] == [0, 256] and si3["presets"]["fastest"]["gen_scale"] == 0.75
+          and "works at" in si3["notes"]["gen_scale"] and "residuals are held" in si3["notes"]["control_every"], str(si3["options"]))
+    e3.set_speed({"preset": "fastest"}); CALLS.clear(); e3.step(FA)
+    check("set_speed fastest there paints at 384 px", names()[0] == "TAESD_encoder_384" and e3.speed_info()["preset"] == "fastest" and not e3.speed_info()["modified"])
+    if hasattr(s, "speed_info") and hasattr(s, "_apply_speed"):
+        s._apply_config({"speed": {"preset": "faster", "key_every": 2}})
+        sp = s.public_config().get("speed") or {}
+        check("server: a speed message reaches the Core ML engine and the answer names what it runs",
+              eng.cfg.key_every == 2 and eng.cfg.control_every == 2 and sp.get("backend") == "coreml" and sp.get("options", {}).get("deep_every") == [1], str(sp)[:300])
+        s._apply_config({"speed": {"preset": "base", "key_every": 1}})
+else:
+    print("note: this sd_engine has no live speed switching; those checks were left out")
+
+# ---- the one-graph package: frame-level options only
+ef = engine(mix=EMPTY, legacy=LEGACY, text_encoder=lambda ids: (torch.from_numpy(net_text(ids.numpy().astype(np.int32))),),
+            config=SDConfig(key_every=2, skip_similar=0.02, gen_scale=0.75, upscale="guided", roi=256, control_every=2))
+ef.set_prompt(PROMPT); CALLS.clear()
+kinds, dcs = [], []
+for f in (FA, FB, FC, FC):
+    t = ef.step(f)[1]; kinds.append("s" if t.skips else ("w" if t.warps else "p")); dcs.append(ef.depth.calls)
+check("one-graph package: key frames and still-frame skipping work; paint-small and roi are switched off",
+      kinds == ["p", "w", "p", "s"] and len(CALLS) == 2 and ef.cfg.gen_scale == 1.0 and ef.cfg.roi == 0, f"{kinds} {len(CALLS)}")
+
+# ---- frame work on the Mac GPU, and the way back to the CPU
+check("frame work defaults to the depth device's kind: the CPU here", eng_for(MIX).ops.device.type == "cpu")
+em = engine(mix=MIX, legacy=EMPTY, config=SDConfig(key_every=2), post_device="mps"); em.set_prompt(PROMPT)
+om, tmm = em.step(FA)                                           # this machine has no MPS: the first tensor move fails
+check("frame work on a GPU backend that fails moves to the CPU by itself, and the frame is still painted",
+      em.ops.device.type == "cpu" and tmm.passes == 1 and torch.equal(om, base_out))
+check("... and the stream goes on there", em.step(FB)[1].warps == 1)
+
+# ---- the sweep that mac/bench_mac.py and --bench --sweep print
+rows = sd_coreml.sweep(eng_for(MIX, depth=False), 4, say=lambda *_: None)
+by = {r["label"].split(":")[0].split(" (")[0]: r for r in rows}
+check("sweep with the 512 px packages only: the paint-small rows are skipped with the reason, the others have numbers",
+      "skipped" in by["paint at 384 px, guided upscale"] and by["base"]["passes"] == 4 and by["key_every 2"]["warps"] == 2 and by["key_every 2"]["passes"] == 2
+      and by["fastest"]["fps"] > 0, str([(r["label"], r.get("skipped", r.get("passes"))) for r in rows]))
+rows = sd_coreml.sweep(eng_for(MIX3, depth=False), 4, say=lambda *_: None)
+check("sweep with every package: every row runs", not any("skipped" in r for r in rows) and len(rows) == len(sd_coreml.SWEEP))
+clip = [(f, None) for f in (FA, FB, FC, FA, FB, FC, FA, FB)]
+ec = eng_for(MIX)
+rows = sd_coreml.sweep(ec, 3, estimate_depth=True, rows=[("base", {}), ("key 2", {"key_every": 2}), ("faster", {"preset": "faster"}), ("deep", {"deep_every": 2})],
+                       say=lambda *_: None, frames=clip)
+check("sweep on a clip with estimated depth, as mac/bench_mac.py calls it: 3 frames timed after 5, counters per row, deep_every skipped",
+      [r.get("frames") for r in rows[:3]] == [3, 3, 3] and rows[0]["depth"] == 3 and rows[1]["warps"] >= 1 and rows[2]["depth"] < 3
+      and "deep_every" in rows[3]["skipped"] and ec.cfg.key_every == 1 and ec.cfg.preset == "", str(rows))
+
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{'FAILED: ' + str(len(FAILS)) if FAILS else 'all passed'}")
 sys.exit(1 if FAILS else 0)

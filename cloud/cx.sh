@@ -27,7 +27,7 @@ cmd=${1:-status}; shift || true
 case $cmd in
   new)
     gpu=${1:-A100}; echo "usage before: $($C usage 2>&1 | redact | head -1)" | tee -a "$S/run.log"
-    timeout 300 $C new -s "$NAME" --gpu "$gpu" 2>&1 | redact | tee -a "$S/run.log" || exit 1
+    timeout 300 $C new -s "$NAME" --gpu "$gpu" ${HIGH_MEM:+--high-mem} 2>&1 | redact | tee -a "$S/run.log" || exit 1
     timeout 60 $C sessions 2>&1 | redact | tee -a "$S/run.log"
     timeout 120 $C upload -s "$NAME" "$HERE/vm_guard.sh" /content/vm_guard.sh 2>&1 | redact
     timeout 120 $C upload -s "$NAME" "$HERE/vm_setup.sh" /content/vm_setup.sh 2>&1 | redact
