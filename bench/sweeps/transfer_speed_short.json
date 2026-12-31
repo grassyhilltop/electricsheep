@@ -1,0 +1,98 @@
+[
+ {
+  "name": "base_4step_480",
+  "group": "speed480",
+  "note": "Baseline: 6 forwards per latent. Measured 10.2 fps on an A100, 3.2 on an L4."
+ },
+ {
+  "name": "fast_4step_480",
+  "group": "speed480",
+  "note": "4 steps, merged forwards, folded attention: the baseline picture with fewer launches.",
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_480",
+  "group": "speed480",
+  "note": "2 steps, merged, folded. Expect about 15.6 fps on an A100.",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w3_480",
+  "group": "speed480",
+  "note": "As fast_2step with window 3. Expect about 17.5 fps on an A100.",
+  "steps": 2,
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_480",
+  "group": "speed480",
+  "note": "1 step, merged, folded, window 6. Expect about 20.5 fps on an A100. Picture untested.",
+  "steps": 1,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_4step_352",
+  "group": "speed352",
+  "note": "4 steps, merged forwards, folded attention: the baseline picture with fewer launches. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_352",
+  "group": "speed352",
+  "note": "2 steps, merged, folded. Expect about 29.3 fps on an A100. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w3_352",
+  "group": "speed352",
+  "note": "As fast_2step with window 3. Expect about 31.5 fps on an A100. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 2,
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_352",
+  "group": "speed352",
+  "note": "1 step, merged, folded, window 6. Expect about 39 fps on an A100. Picture untested. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 1,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_256",
+  "group": "speed256",
+  "note": "2 steps, merged, folded. Expect about 57 fps on an A100 by the 480p arithmetic; small passes scale worse than that. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ }
+]

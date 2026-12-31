@@ -47,7 +47,7 @@
         <label class="check"><input type="checkbox" id="insScene"> 3D scene</label>
       </span>
     </div>
-    <p class="hint" id="keysHint">Keys: <kbd>F</kbd> fullscreen · <kbd>L</kbd> next view · <kbd>I</kbd> insets · <kbd>H</kbd> picture only · <kbd>S</kbd> numbers over the picture · hold <kbd>V</kbd> to speak the scene · hold <kbd>B</kbd> to talk to the scene agent · <kbd>Esc</kbd> back.
+    <p class="hint" id="keysHint">Keys: <kbd>F</kbd> fullscreen · <kbd>L</kbd> next view · <kbd>I</kbd> insets · <kbd>H</kbd> picture only · <kbd>S</kbd> numbers over the picture, and where the delay goes · hold <kbd>V</kbd> to speak the scene · hold <kbd>B</kbd> to talk to the scene agent · <kbd>Esc</kbd> back.
       Insets show in the large view, in fullscreen and in picture only.</p>
   </section>
 
@@ -67,8 +67,11 @@
         </ol>
         <p class="hint">Camera frames go to that GPU and come back restyled. The notebook lets go of the GPU after 20 minutes without frames, and after 3 hours whatever happens.</p>
       </details>
-      <label>Address <input id="server" type="url" placeholder="https://….trycloudflare.com or http://127.0.0.1:8790" autocomplete="off"></label>
+      <label>Address <input id="server" type="url" placeholder="https://….gradio.live or http://127.0.0.1:8790" autocomplete="off"></label>
       <label>Token <input id="token" type="password" placeholder="only for a remote server" autocomplete="off"></label>
+      <label>Connection <select id="conn" title="How the pictures travel between this page and the server">
+        <option value="auto">Auto: direct if it works, else the tunnel</option><option value="tunnel">Tunnel only</option><option value="direct">Direct only</option></select></label>
+      <p class="hint" id="connHint" aria-live="polite">Direct sends the pictures straight to the server's machine (WebRTC, UDP), with no relay in between. It needs a network that lets that through; Auto tries for 5 seconds and then uses the tunnel.</p>
       <div class="row"><button id="btnConnect" class="primary">Connect</button><button id="btnDisconnect" disabled>Disconnect</button></div>
       <p class="hint" id="serverHint">On your Mac, the launcher opens this page already connected.</p>
     </fieldset>
@@ -192,7 +195,12 @@ const $ = id => document.getElementById(id);
 const S = { ws: null, connected: false, running: false, stream: null, timer: null, queue: [], playTimer: null,
   lastBurst: 0, burstGap: 400, burstN: 4, shown: [], lat: [], msLatent: 0, captureFps: 12, info: null, rec: null, chunks: [],
   inflight: [], per: 4, need: 4, skipped: 0, gen: 0, retries: 0, retryTimer: null, wantOpen: false, noRetry: false, pending: null, target: null,
-  lastAck: 0, lastShown: 0, lastPing: 0, link: null, hiddenSince: 0, decode: Promise.resolve(), engineErr: false };
+  lastAck: 0, lastShown: 0, lastPing: 0, link: null, hiddenSince: 0, decode: Promise.resolve(), engineErr: false,
+  path: 'tunnel', count: { ws: { in: 0, out: 0 }, direct: { in: 0, out: 0, lost: 0 } }, sentAt: new Map(), stage: {}, pongs: [], offset: null,
+  waiting: 0, capDue: 0, vfc: 0, camLag: null, lastSendKB: 0 };
+/* The page's clock for timings: steady, in ms, with fractions. Capture times are on it and the server echoes them. */
+const NOW = () => performance.timeOrigin + performance.now();
+const median = a => a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : null;
 const SLIDERS = [['strength', 'oStrength'], ['steps', 'oSteps'], ['chunk', 'oChunk'], ['key_steps', 'oKeySteps'],
   ['key_strength', 'oKeyStrength'], ['key_guidance', 'oKeyGuidance'], ['guidance', 'oGuidance'], ['window', 'oWindow'], ['feedback', 'oFeedback'], ['control_scale', 'oControl'], ['blend', 'oBlend']];
 SLIDERS.forEach(([i, o]) => { const f = () => { $(o).textContent = $(i).value; }; $(i).addEventListener('input', f); f(); });
@@ -225,7 +233,14 @@ function readLink() {
   if (location.hash.length < 2) return false;
   const h = new URLSearchParams(location.hash.slice(1));
   history.replaceState(null, '', location.pathname + location.search);            // out of the address bar first
-  const server = h.get('server') || (SERVED && h.get('token') ? location.origin : ''), token = h.get('token') || '';
+  let server = h.get('server') || '';
+  const token = h.get('token') || '', relay = h.get('relay'), room = h.get('room') || '';
+  /* A relay link: the server sits in a room on a relay (relay/README.md). The room's address is used like a server's. */
+  if (!server && relay) {
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(room)) { fail('That link is not whole: it names a relay but no room. Copy it again from the notebook.'); return true; }
+    server = relay.trim().replace(/^ws(s?):/, 'http$1:').replace(/\/+$/, '') + '/room/' + room;
+  }
+  if (!server && SERVED && token) server = location.origin;
   if (!server) return false;
   let u;
   try { u = baseUrl(server); } catch (e) { fail('That link is not whole: ' + e.message + '. Copy it again from the notebook.'); return true; }
@@ -292,6 +307,13 @@ async function connect(opts = {}) {
       await sleep(10000);
     }
   }
+  /* A room on a relay answers for itself; the model server may not have joined it yet. */
+  for (let w = 0; S.gen === gen && h.relay && !h.server; w += 3) {
+    if (w > 600) { notConnected(`The relay at ${u.host} answers, but no server joined the room in 10 minutes. Check that the notebook is still running and open its link again.`); return; }
+    chip(`waiting for the server… ${w} s`, 'wait'); say(`The relay at ${u.host} answers. Waiting for the model server to join the room (${w} s).`);
+    await sleep(3000); if (S.gen !== gen) return;
+    try { h = await health(base); } catch (e) { /* asked again in 3 s */ }
+  }
   if (S.gen !== gen) return;
   if (h.token_required && !token) { notConnected('This server needs its token. Open the link the notebook printed, or paste the token.'); return; }
 
@@ -301,8 +323,125 @@ async function connect(opts = {}) {
   catch (e) { notConnected('The browser refused to open the connection: ' + e.message); return; }
   ws.binaryType = 'arraybuffer'; S.ws = ws;
   ws.onopen = () => { if (S.ws === ws) ws.send(JSON.stringify({ type: 'hello', token })); };
-  ws.onmessage = ev => { if (S.ws !== ws) return; if (typeof ev.data === 'string') onText(JSON.parse(ev.data)); else onFrame(ev.data); };
+  ws.onmessage = ev => { if (S.ws !== ws) return; if (typeof ev.data === 'string') onText(JSON.parse(ev.data), 'ws'); else { S.count.ws.in++; onFrame(ev.data, 'ws'); } };
   ws.onclose = () => { if (S.ws === ws) { S.ws = null; onClosed(); } };
+}
+
+/* ---- two ways for the messages: the WebSocket (through whatever tunnel or relay the address names), and, when it
+   opens, a WebRTC data channel straight to the server's machine. The WebSocket always carries the hello, the
+   signalling and the choice of path, and it is what remains when the direct path is not there. ---- */
+const wsOpen = () => !!(S.connected && S.ws && S.ws.readyState === 1);
+const directLive = () => S.path === 'direct' && R.state === 'live' && R.ctl && R.ctl.readyState === 'open' && R.frames.readyState === 'open';
+/* May frames go out now? "Direct only" sends nothing through the tunnel. */
+const linkReady = () => wsOpen() && ($('conn').value !== 'direct' || directLive());
+/* Only the sound's changes ("mod": many, and a late one is worthless) take the direct path. Settings and resets are
+   few and must arrive, so they always go over the WebSocket: a direct path that has just died swallows what is sent
+   into it for up to 6 s before the page notices. */
+function sendText(obj) {
+  const text = JSON.stringify(obj);
+  if (obj.type === 'mod' && directLive()) { try { R.ctl.send(text); return true; } catch (e) { /* falls through to the socket */ } }
+  if (!wsOpen()) return false;
+  S.ws.send(text); return true;
+}
+function sendBin(body) {                             // body: Uint8Array, one whole message
+  if (directLive()) {
+    const CH = R.chunk, n = Math.max(1, Math.ceil(body.length / CH)), id = ++R.nextId;
+    try {
+      for (let i = 0; i < n; i++) {
+        const part = body.subarray(i * CH, (i + 1) * CH), buf = new Uint8Array(8 + part.length), dv = new DataView(buf.buffer);
+        dv.setUint32(0, id, true); dv.setUint16(4, i, true); dv.setUint16(6, n, true); buf.set(part, 8); R.frames.send(buf);
+      }
+      S.count.direct.out++; return true;
+    } catch (e) { return false; }                    // a full or closing channel: this frame is lost, the next one follows
+  }
+  if (!wsOpen() || $('conn').value === 'direct') return false;
+  S.ws.send(body); S.count.ws.out++; return true;
+}
+const sendBuffered = () => directLive() ? R.frames.bufferedAmount : (S.ws ? S.ws.bufferedAmount : 0);
+
+const R = { pc: null, frames: null, ctl: null, state: 'off', why: '', gen: 0, timer: null, retry: null, nextId: 0, parts: new Map(), chunk: 16000, rtt: null, lastRx: 0, lastPing: 0 };
+function pathName() {                                // what the WebSocket goes through, in a word
+  if (S.info && S.info.via === 'relay') return 'relay';
+  try { return LOOPBACK(new URL(S.target.server).hostname) ? 'local' : 'tunnel'; } catch (e) { return 'tunnel'; }
+}
+function paintPath() {
+  const want = $('conn').value, rtc = S.info && S.info.rtc, ws = pathName();
+  const wsWords = ws === 'local' ? 'the connection on this computer' : ws === 'relay' ? 'the relay' : 'the tunnel';
+  let t;
+  if (!S.connected) t = 'Direct sends the pictures straight to the server\'s machine (WebRTC, UDP), with no relay in between. It needs a network that lets that through; Auto tries for 5 seconds and then uses the tunnel.';
+  else if (directLive()) t = `In use: direct (WebRTC, UDP)${R.rtt != null ? `, round trip ${R.rtt.toFixed(0)} ms` : ''}.` + (S.link != null ? ` The ${ws === 'local' ? 'local connection' : ws} would be ${S.link.toFixed(0)} ms.` : '');
+  else if (want === 'tunnel') t = `In use: ${wsWords}. Direct was not tried.`;
+  else if (R.why === 'local' && R.state === 'off') t = `In use: ${wsWords}. The server is on this computer, so there is nothing a direct path could save.`;
+  else if (R.state === 'trying') t = `Trying the direct path… ${want === 'auto' ? `Until it opens, ${wsWords} is in use.` : 'Nothing is sent until it opens.'}`;
+  else {
+    const why = rtc && !rtc.available ? 'the server has no direct path (' + (rtc.why || 'not offered') + ')' : !rtc ? 'this server does not offer a direct path' : !window.RTCPeerConnection ? 'this browser has no WebRTC' : (R.why || 'it did not open');
+    t = want === 'direct' ? `No direct path: ${why}. Nothing is sent. Choose Auto or Tunnel only to use ${wsWords}.` : `In use: ${wsWords}. No direct path: ${why}.`;
+  }
+  $('connHint').textContent = t; $('connHint').classList.toggle('bad', S.connected && want === 'direct' && !directLive() && R.state !== 'trying');
+}
+function rtcStop(why, tell = true) {
+  R.gen++; clearTimeout(R.timer); clearTimeout(R.retry);
+  const was = R.state; R.state = why ? 'failed' : 'off'; R.why = why || ''; R.rtt = null; R.parts.clear();
+  if (S.path === 'direct') { S.path = 'tunnel'; S.inflight.length = 0; if (why) A.sent = {}; }     // it died: the last sound changes may be lost, so say them again
+  if (R.pc) { const pc = R.pc; R.pc = R.frames = R.ctl = null; try { pc.close(); } catch (e) {} }
+  if (tell && was !== 'off' && wsOpen()) S.ws.send(JSON.stringify({ type: 'rtc', close: true }));
+  if (why && $('conn').value === 'direct' && wsOpen()) R.retry = setTimeout(rtcStart, 10000);     // Direct only: keep trying
+  paintPath();
+}
+async function rtcStart() {
+  rtcStop('', R.state !== 'off');
+  const rtc = S.info && S.info.rtc;
+  if (!wsOpen() || $('conn').value === 'tunnel') { paintPath(); return; }
+  /* A server on this computer is as close as it gets: Auto does not bother. (Direct only still tries; so does a test.) */
+  let tryLocal = false; try { tryLocal = localStorage.getItem('esheep_rtc_local') === '1'; } catch (e) {}
+  if ($('conn').value === 'auto' && pathName() === 'local' && !tryLocal) { R.state = 'off'; R.why = 'local'; paintPath(); return; }
+  if (!rtc || !rtc.available || !window.RTCPeerConnection) { R.state = 'failed'; paintPath(); return; }
+  const gen = R.gen, ws = S.ws; R.state = 'trying'; R.chunk = rtc.chunk || 16000; paintPath();
+  try {
+    const pc = R.pc = new RTCPeerConnection({ iceServers: rtc.ice_servers || [] });
+    /* Frames: unordered and never sent twice, so a lost packet costs one frame and never holds up the next ones. */
+    const frames = R.frames = pc.createDataChannel('frames', { ordered: false, maxRetransmits: 0 }); frames.binaryType = 'arraybuffer';
+    const ctl = R.ctl = pc.createDataChannel('ctl');
+    let open = 0;
+    const up = () => {
+      if (++open < 2 || R.gen !== gen || S.ws !== ws) return;
+      clearTimeout(R.timer); R.state = 'live'; R.lastRx = performance.now(); S.path = 'direct'; S.inflight.length = 0;
+      ws.send(JSON.stringify({ type: 'path', use: 'direct' })); R.lastPing = 0; paintPath();
+    };
+    frames.onopen = up; ctl.onopen = up;
+    frames.onmessage = ev => { if (R.gen === gen) rtcPiece(ev.data); };
+    ctl.onmessage = ev => { if (R.gen !== gen) return; R.lastRx = performance.now(); onText(JSON.parse(ev.data), 'direct'); };
+    pc.onicecandidate = e => { if (e.candidate && R.gen === gen && S.ws === ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'rtc', candidate: e.candidate.toJSON() })); };
+    pc.onconnectionstatechange = () => { if (R.gen === gen && R.state === 'live' && ['failed', 'closed'].includes(pc.connectionState)) rtcStop('it dropped'); };
+    R.timer = setTimeout(() => { if (R.gen === gen && R.state === 'trying') rtcStop('it did not open in 5 seconds (the network between this browser and the server lets no UDP through, or needs a TURN server)'); }, 5000);
+    const offer = await pc.createOffer(); if (R.gen !== gen) return;
+    await pc.setLocalDescription(offer); if (R.gen !== gen) return;
+    ws.send(JSON.stringify({ type: 'rtc', offer: { type: offer.type, sdp: offer.sdp } }));
+  } catch (e) { if (R.gen === gen) rtcStop('the browser could not start it: ' + e.message); }
+}
+function rtcSignal(m) {
+  if (m.error) { if (R.state === 'trying') rtcStop(m.error, false); return; }
+  if (m.answer && R.pc && R.state === 'trying') R.pc.setRemoteDescription(m.answer).catch(e => rtcStop('the answer could not be used: ' + e.message));
+}
+/* One piece of a binary message from the frames channel: uint32 message number, uint16 index, uint16 count, bytes.
+   A message with a piece missing is never shown; at most 4 unfinished ones are kept. */
+function rtcPiece(data) {
+  if (!(data instanceof ArrayBuffer) || data.byteLength < 8) return;
+  R.lastRx = performance.now();
+  const dv = new DataView(data), id = dv.getUint32(0, true), i = dv.getUint16(4, true), n = dv.getUint16(6, true);
+  if (!n || i >= n) return;
+  if (n === 1) { S.count.direct.in++; onFrame(data.slice(8), 'direct'); return; }
+  let slot = R.parts.get(id);
+  if (!slot) {
+    slot = { got: 0, parts: new Array(n), size: 0 }; R.parts.set(id, slot);
+    while (R.parts.size > 4) { R.parts.delete(R.parts.keys().next().value); S.count.direct.lost++; }
+  }
+  if (slot.parts.length !== n || slot.parts[i]) return;
+  slot.parts[i] = new Uint8Array(data, 8); slot.got++; slot.size += data.byteLength - 8;
+  if (slot.got < n) return;
+  R.parts.delete(id);
+  const whole = new Uint8Array(slot.size); let at = 0; for (const part of slot.parts) { whole.set(part, at); at += part.length; }
+  S.count.direct.in++; onFrame(whole.buffer, 'direct');
 }
 
 /* The socket closed. If nobody asked for that (a network drop, a sleeping laptop, a tunnel hiccup), keep the camera
@@ -316,7 +455,7 @@ function retryLater() {
   return true;
 }
 function onClosed() {
-  const was = S.connected; S.connected = false; S.link = null; agentPaint();
+  const was = S.connected; S.connected = false; S.link = null; rtcStop('', false); agentPaint();
   ['btnStart', 'btnApply', 'btnKey'].forEach(b => $(b).disabled = true);
   if (retryLater()) return;
   stopSource(); notConnected(''); if (was) say('Disconnected.');
@@ -324,14 +463,16 @@ function onClosed() {
 
 function disconnect() {
   S.gen++; store.set(null); S.target = null;
+  rtcStop('', false);
   const ws = S.ws; S.ws = null; if (ws) { try { ws.close(); } catch (e) {} }
   const colab = S.info && S.info.idle_minutes;
   stopSource(); notConnected(''); $('linkAsk').hidden = true; S.pending = null;
   say('Disconnected.' + (colab ? ` The Colab GPU keeps running until its notebook lets go of it (${colab} minutes without frames) or you stop the runtime there.` : ''));
 }
 
-function onText(m) {
+function onText(m, path = 'ws') {
   if (m.type === 'hello') {
+    if (m.info.via === 'relay') m.info.llm = null;     // the relay carries the stream only, not the language model's requests
     const resumed = S.running;
     S.connected = true; S.info = m.info; S.retries = 0; S.noRetry = false; S.need = m.info.need || 4; S.lastAck = Date.now();
     store.set(S.target);
@@ -352,16 +493,28 @@ function onText(m) {
     syncPreview(); agentPaint();
     if (AG.captionWaits) { AG.captionWaits = false; applyConfig(); }      // a scene's caption written while not connected
     if (resumed) {                                   // the source kept running through a reconnect: pick the stream up again
-      S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs })); S.ws.send(JSON.stringify({ type: 'reset' }));
+      sendText({ type: 'config', sbs: S.sbs }); sendText({ type: 'reset' });
       S.inflight.length = 0; S.queue.length = 0; say('Reconnected.');
     } else {
       say('Connected. Choose a source and press Start.' + (m.info.idle_minutes ? ` The GPU is released after ${m.info.idle_minutes} minutes without frames.` : ''));
     }
+    S.pongs.length = 0; S.offset = null; S.lastPing = 0; S.sentAt.clear(); S.stage = {};
+    rtcStart();                                      // the direct path, if the Connection choice and the server allow it
   } else if (m.type === 'config') { showConfig(m.config); if (m.need) S.need = m.need;
   } else if (m.type === 'ack') {                     // frames were used without a picture coming back
     while (S.inflight.length && S.inflight[0] <= m.t) S.inflight.shift();
     if (m.need) S.need = m.need; S.lastAck = Date.now();
-  } else if (m.type === 'pong') { if (typeof m.t === 'number') S.link = Date.now() - m.t;
+  } else if (m.type === 'pong') {
+    /* One small message there and back, on the path it was sent on. With the server's clock in it, the difference
+       between the two clocks follows, taking the trip as equally long both ways; the quickest recent pong is used. */
+    if (typeof m.t !== 'number') return;
+    const now = NOW(), rtt = now - m.t;
+    if ((m.path || path) === 'direct') { R.rtt = rtt; paintPath(); } else S.link = Math.round(rtt);
+    if (typeof m.st === 'number') {
+      S.pongs.push({ rtt, off: m.st - (m.t + now) / 2 }); while (S.pongs.length > 12) S.pongs.shift();
+      S.offset = S.pongs.reduce((a, b) => b.rtt < a.rtt ? b : a).off;
+    }
+  } else if (m.type === 'rtc') { rtcSignal(m);
   } else if (m.type === 'error') {
     fail(m.message);
     if (['token', 'time', 'replaced', 'busy'].includes(m.code)) S.noRetry = true; else S.engineErr = true;
@@ -393,17 +546,30 @@ function applyConfig() {
     noise: sd ? ($('noiseFixed').checked ? 'fixed' : 'fresh') : $('noise').value };
   ['strength', 'steps', 'chunk', 'key_steps', 'key_strength', 'key_guidance', 'guidance', 'window', 'feedback', 'control_scale'].forEach(k => { m[k] = Number($(k).value); });
   m.bank = $('memOn').checked ? $('bank').value : 'none';
-  S.ws.send(JSON.stringify(m)); S.queue.length = 0; S.inflight.length = 0; S.lat.length = 0; S.sceneDirty = false;
+  sendText(m); S.queue.length = 0; S.inflight.length = 0; S.lat.length = 0; S.sceneDirty = false;
 }
 
-/* ---- output: frames arrive in bursts (4 per frame group); play them out evenly over the gap between bursts ---- */
-function onFrame(buf) { S.decode = S.decode.then(() => handleFrame(buf)).catch(() => {}); }    // one at a time: frames stay in order
-async function handleFrame(buf) {
+/* ---- output ----
+   An engine that makes one picture per pass (SD-Turbo): every picture is painted the moment it is decoded, and a
+   picture that a newer one has already overtaken is not decoded at all. An engine that makes 4 per pass: they arrive
+   in a burst and are played out evenly over the gap to the next burst. */
+function onFrame(buf, path) {
   const dv = new DataView(buf), n = dv.getUint32(0, true);
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
-  const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 4 + n)], { type: 'image/jpeg' }));
-  if (head.kind === 'control') { showInset('iCtl', bmp); V.gotControl = true; bmp.close(); return; }   // the depth map the model used: a preview, not an output frame
-  if (head.i === 0) {
+  let head; try { head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))); } catch (e) { return; }
+  const rx = NOW();
+  if (head.kind === 'frame') S.waiting++;
+  S.decode = S.decode.then(() => handleFrame(buf, 4 + n, head, rx, path)).catch(() => {});    // one at a time: frames stay in order
+}
+function note(name, v) { if (!isFinite(v)) return; const a = S.stage[name] || (S.stage[name] = []); a.push(v); if (a.length > 40) a.shift(); }
+async function handleFrame(buf, at, head, rx, path) {
+  if (head.kind === 'control') {                     // the depth map the model used: a preview, not an output frame
+    const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, at)], { type: 'image/jpeg' }));
+    showInset('iCtl', bmp); V.gotControl = true; bmp.close(); return;
+  }
+  S.waiting--;
+  /* Once per pass, at its first picture that arrives. That is picture 0, unless the direct path lost it. */
+  if (head.i === 0 || head.latent !== S.lastLatent) {
+    S.lastLatent = head.latent;
     const now = performance.now();
     /* Flow control: everything captured up to head.t has been used or dropped by the server. */
     while (S.inflight.length && S.inflight[0] <= head.t) S.inflight.shift();
@@ -411,29 +577,69 @@ async function handleFrame(buf) {
     if (S.engineErr) { fail(''); S.engineErr = false; }
     if (S.lastBurst && head.latent > 2) S.burstGap = 0.6 * S.burstGap + 0.4 * Math.min(now - S.lastBurst, 3000);
     S.lastBurst = now; S.burstN = head.n; S.ms = head.ms; S.dropped = head.dropped;
-    if (head.latent > 1) {          // not the keyframe: send the camera a little faster than the engine can take it
+    if (head.latent > 1) {
       S.msLatent = head.ms.total; S.per = head.per || 4 * Math.max(1, Math.round(head.n / 4));
-      S.captureFps = Math.max(4, Math.min(30, S.per / (head.ms.total / 1000) * 1.1));
+      /* How often to send. The server takes the newest frame when a pass starts, so a frame waits there for half the
+         time between two sends on average. One frame per pass: send twice as often as the model runs and that wait is
+         a quarter of a pass (the frames it skips are never decoded). Four per pass: a little faster than it uses them. */
+      const can = S.per / (head.ms.total / 1000);
+      S.captureFps = Math.max(4, Math.min(30, S.per === 1 ? 2 * can : 1.1 * can));
+    }
+    /* Where the time went, for this frame. The server's part is measured on its clock, the page's on this one; the
+       two link legs need the difference between the clocks, which the pings give (see the pong). */
+    const sent = S.sentAt.get(head.t), v = head.srv;
+    for (const k of S.sentAt.keys()) { if (k <= head.t) S.sentAt.delete(k); else break; }
+    if (sent && v) {
+      note('send', sent - head.t); note('queue', v.q); note('model', v.work); note('encode', v.enc);
+      note('link', (rx - sent) - (v.tx - v.rx));
+      if (S.offset != null) { note('up', v.rx - S.offset - sent); note('down', rx - (v.tx - S.offset)); }
     }
   }
-  S.queue.push({ bmp, t: head.t });
+  if (head.n === 1 && S.waiting > 0) { S.skippedPaint = (S.skippedPaint || 0) + 1; return; }     // a newer picture is already here
+  const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, at)], { type: 'image/jpeg' }));
+  S.queue.push({ bmp, t: head.t, rx });
+  if (S.burstN <= 1) {                               // one picture per pass: show it now, and only the newest
+    while (S.queue.length > 1) S.queue.shift().bmp.close();
+    clearTimeout(S.playTimer); S.playTimer = null; play();
+    return;
+  }
   while (S.queue.length > 3 * Math.max(4, S.burstN)) S.queue.shift().bmp.close();
   if (!S.playTimer) play();
+}
+
+/* The median of each stage over the last 40 frames, in ms. "up" and "down" are null until a ping has been answered. */
+function breakdown() {
+  const m = k => { const v = median(S.stage[k] || []); return v == null ? null : Math.round(v * 10) / 10; };
+  return { send: m('send'), up: m('up'), queue: m('queue'), model: m('model'), encode: m('encode'), down: m('down'), paint: m('paint'),
+    link: m('link'), total: m('total'), camera: S.camLag == null ? null : Math.round(S.camLag), path: directLive() ? 'direct' : pathName(),
+    rtt: directLive() ? R.rtt : S.link, frames: (S.stage.total || []).length };
+}
+function breakdownText() {
+  const b = breakdown(), f = v => v == null ? '?' : v.toFixed(v < 10 ? 1 : 0);
+  if (b.total == null || b.model == null) return '';
+  const legs = b.up != null ? `link up ${f(Math.max(0, b.up))} · wait for the model ${f(b.queue)} · model ${f(b.model)} · server JPEG ${f(b.encode)} · link down ${f(Math.max(0, b.down))}`
+    : `wait for the model ${f(b.queue)} · model ${f(b.model)} · server JPEG ${f(b.encode)} · link both ways ${f(b.link)}`;
+  return `\nWhere the ${f(b.total)} ms go (medians): capture to send ${f(b.send)} · ${legs} · decode to paint ${f(b.paint)}` +
+    (b.camera != null ? ` · before that, camera to page ${f(b.camera)}` : '') + (S.lastSendKB ? ` · ${S.lastSendKB.toFixed(0)} kB per frame up` : '');
 }
 
 function play() {
   const item = S.queue.shift();
   if (!item) { S.playTimer = null; return; }
   const c = $('cout'); c.getContext('2d').drawImage(item.bmp, 0, 0, c.width, c.height); item.bmp.close();
-  const now = performance.now(); S.lastShown = now;
+  const now = performance.now(), wall = NOW(); S.lastShown = now;
   S.shown.push(now); while (S.shown.length > 40) S.shown.shift();
-  S.lat.push(Date.now() - item.t); while (S.lat.length > 40) S.lat.shift();
+  S.lat.push(wall - item.t); while (S.lat.length > 40) S.lat.shift();
+  note('paint', wall - item.rx); note('total', wall - item.t);
   const fps = S.shown.length > 1 ? 1000 * (S.shown.length - 1) / (now - S.shown[0]) : 0;
-  const lat = S.lat.slice().sort((a, b) => a - b)[S.lat.length >> 1];
+  const lat = median(S.lat);
   $('outStat').textContent = `${fps.toFixed(1)} fps`;
   const ms = S.ms || {};
   const can = S.msLatent ? S.per / (S.msLatent / 1000) : 0;
-  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s${S.link != null ? ` · link ${S.link} ms` : ''}` + (fps < 0.7 * can ? (S.captureFps >= 29.5 && S.inflight.length < 6 ? ' · the camera rate is the limit' : ' · the connection is the limit') : ''));
+  const direct = directLive(), trip = direct ? R.rtt : S.link;
+  const way = direct ? 'direct' : pathName();
+  say(`${fps.toFixed(1)} fps on screen · model ${can.toFixed(1)} fps (${S.msLatent.toFixed(0)} ms per pass: encode ${ms.encode || 0}, denoise ${ms.denoise || 0}, cache ${ms.replay || 0}, decode ${ms.decode || 0}) · camera to screen ${(lat / 1000).toFixed(2)} s · ${way}${trip != null ? ` ${trip.toFixed(0)} ms` : ''}` + (fps < 0.7 * can ? (S.captureFps >= 29.5 && S.inflight.length < 6 ? ' · the camera rate is the limit' : ' · the connection is the limit') : '') + (V.stats ? breakdownText() : ''));
+  if (S.burstN <= 1) { S.playTimer = null; return; }
   const gap = S.burstGap / Math.max(1, S.burstN);
   S.playTimer = setTimeout(play, Math.max(8, S.queue.length > S.burstN ? gap * 0.7 : gap));
 }
@@ -474,20 +680,44 @@ async function startSource() {
   S.useWorld = src === 'world';
   S.sbs = S.useWorld && S.info && (S.info.engine === 'sd' || S.info.engine.startsWith('nano'));
   if (S.connected && S.ws && S.ws.readyState === 1) {       // otherwise the hello of the coming connection does this
-    S.ws.send(JSON.stringify({ type: 'config', sbs: S.sbs })); S.ws.send(JSON.stringify({ type: 'reset' }));
+    sendText({ type: 'config', sbs: S.sbs }); sendText({ type: 'reset' });
   }
-  S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0;
+  S.inflight.length = 0; S.queue.length = 0; S.lat.length = 0; S.shown.length = 0; S.stage = {}; S.sentAt.clear(); S.capDue = 0; S.camLag = null;
   S.lastAck = Date.now(); S.lastShown = 0; S.hiddenSince = 0; $('outStat').textContent = 'waiting for the first frame…';
   updateView();
   capture();
 }
 
+/* When to take the next frame. A camera or a video hands over a new picture at its own moments: where the browser can
+   say when (requestVideoFrameCallback), a frame is taken right then, so no picture is sent twice and none waits for a
+   timer. The timer stays as the fallback: for the 3D scene, for browsers without the callback, and for a video that
+   has stopped handing over pictures. */
+function captureSoon(began) {
+  const v = $('video'), every = 1000 / S.captureFps;
+  clearTimeout(S.timer);
+  if (!S.useWorld && v.requestVideoFrameCallback && !document.hidden) {
+    const due = S.capDue = Math.max(S.capDue + every, began - every);        // the wanted rate, kept as a steady beat
+    const wait = () => { S.vfc = v.requestVideoFrameCallback((now, meta) => {
+      if (!S.running) return;
+      if (now < due - 8) { wait(); return; }           // too early: the next picture is closer to the beat
+      if (meta && typeof meta.captureTime === 'number') S.camLag = S.camLag == null ? now - meta.captureTime : 0.9 * S.camLag + 0.1 * (now - meta.captureTime);
+      capture();
+    }); };
+    wait();
+    S.timer = setTimeout(capture, Math.max(250, 3 * every));
+    return;
+  }
+  /* Drawing a 3D scene takes a few milliseconds: they come off the wait, so the rate stays what was asked for. A third
+     of the wait always stays, so a slow machine still has time to show the frames that come back. */
+  S.timer = setTimeout(capture, Math.max(every / 3, every - (performance.now() - began)));
+}
 function capture() {
   if (!S.running) return;
+  clearTimeout(S.timer); if (S.vfc) { try { $('video').cancelVideoFrameCallback(S.vfc); } catch (e) {} S.vfc = 0; }
   /* A tab nobody is looking at sends nothing, so a forgotten tab cannot hold a GPU. (Recording keeps it going.) */
   if (document.hidden && !S.rec) { S.hiddenSince = S.hiddenSince || Date.now(); S.timer = setTimeout(capture, 500); return; }
   if (S.hiddenSince) {
-    if (Date.now() - S.hiddenSince > 5000 && S.connected) { S.ws.send(JSON.stringify({ type: 'reset' })); S.inflight.length = 0; S.queue.length = 0; S.lastAck = Date.now(); }
+    if (Date.now() - S.hiddenSince > 5000 && S.connected) { sendText({ type: 'reset' }); S.inflight.length = 0; S.queue.length = 0; S.lastAck = Date.now(); }
     S.hiddenSince = 0;
   }
   const v = $('video'), c = $('cin'), g = c.getContext('2d'), began = performance.now();
@@ -523,33 +753,38 @@ function capture() {
       }
     }
     showInset('iSrc', c);
-    const t = Date.now();
+    const t = NOW();
     /* Send only while the link keeps up: at most two passes' worth of frames unanswered (the server says how many
        frames a pass takes), and little waiting in the socket. If nothing has come back for a long while, forget the
        unanswered frames so that sending starts again instead of waiting for ever. */
-    if (S.inflight.length && Date.now() - S.lastAck > Math.max(5000, 10 * (S.msLatent || 500))) { S.inflight.length = 0; S.lastAck = Date.now(); }
+    /* The direct path can lose pictures, and with them the answers that open the window again: there, wait much less. */
+    const quiet = directLive() ? Math.max(1000, 4 * (S.msLatent || 250)) : Math.max(5000, 10 * (S.msLatent || 500));
+    if (S.inflight.length && Date.now() - S.lastAck > quiet) { S.inflight.length = 0; S.lastAck = Date.now(); }
     /* The window is a fixed number of frames on purpose: a slower link then sends less by itself. A window that
        grew with the measured round trip was tried through a slow tunnel and ran away (the extra frames congested
        the link, the round trip grew, the window grew: 8 to 17 s behind instead of 1.4 s). */
-    if (S.inflight.length < Math.max(4, 2 * S.need + 2) && S.ws && S.ws.bufferedAmount < 200_000) {
+    /* Little may wait in the socket: what waits there is already old. About three frames' worth, at least 48 kB. */
+    /* One frame per pass: 6 unanswered frames instead of 4. With 4, a round trip of 0.4 s lets only 8 frames a second
+       through and a faster model waits for the link; 6 keeps it fed, and the server drops what it does not need. */
+    if (S.inflight.length < (S.per === 1 ? 6 : Math.max(4, 2 * S.need + 2)) && linkReady() && sendBuffered() < Math.max(48_000, 3000 * S.lastSendKB)) {
       S.inflight.push(t);
       sendFrom.toBlob(async b => {
         if (!b || !S.connected) return;
         const body = new Uint8Array(8 + b.size); new DataView(body.buffer).setFloat64(0, t, true);
         body.set(new Uint8Array(await b.arrayBuffer()), 8);
-        if (S.connected && S.ws && S.ws.readyState === 1) S.ws.send(body);
+        if (!sendBin(body)) return;
+        S.lastSendKB = body.length / 1000; S.sentAt.set(t, NOW());
+        if (S.sentAt.size > 64) S.sentAt.delete(S.sentAt.keys().next().value);
       }, 'image/jpeg', 0.78);
     } else { S.skipped++; }
     $('inStat').textContent = `${S.captureFps.toFixed(0)} fps`;
   }
-  /* Drawing a 3D scene takes a few milliseconds: they come off the wait, so the rate stays what was asked for. A third
-     of the wait always stays, so a slow machine still has time to show the frames that come back. */
-  const every = 1000 / S.captureFps;
-  S.timer = setTimeout(capture, Math.max(every / 3, every - (performance.now() - began)));
+  captureSoon(began);
 }
 
 function stopSource() {
   S.running = false; clearTimeout(S.timer);
+  if (S.vfc) { try { $('video').cancelVideoFrameCallback(S.vfc); } catch (e) {} S.vfc = 0; }
   if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
   const v = $('video'); v.pause();
   $('btnStop').disabled = true;
@@ -572,12 +807,20 @@ $('btnConnect').onclick = () => connect();
 $('btnDisconnect').onclick = disconnect;
 $('btnLinkYes').onclick = () => { if (!S.pending) return; $('server').value = S.pending.server; $('token').value = S.pending.token; connect(); };
 $('btnLinkNo').onclick = () => { $('linkAsk').hidden = true; S.pending = null; if (!S.connected && !S.wantOpen) chip('not connected', false); };
+try { const c = localStorage.getItem('esheep_conn'); if (['auto', 'tunnel', 'direct'].includes(c)) $('conn').value = c; } catch (e) {}
+$('conn').onchange = () => { try { localStorage.setItem('esheep_conn', $('conn').value); } catch (e) {} if (wsOpen()) rtcStart(); else paintPath(); };
 window.addEventListener('hashchange', readLink);        // a link opened in a tab that already shows this page
 
 /* Twice a second: measure the link, and say so when the picture has stopped arriving (a stalled stream otherwise
    looks like a still scene). */
 setInterval(() => {
-  if (S.connected && S.ws && S.ws.readyState === 1 && Date.now() - S.lastPing > 5000) { S.lastPing = Date.now(); S.ws.send(JSON.stringify({ type: 'ping', t: Date.now() })); }
+  /* Pings: the WebSocket every 5 s (every second for the first few, so the numbers settle quickly); the direct
+     path every 2 s, which is also how a direct path that went silent is noticed. */
+  if (wsOpen() && Date.now() - S.lastPing > (S.pongs.length < 4 ? 1000 : 5000)) { S.lastPing = Date.now(); S.ws.send(JSON.stringify({ type: 'ping', t: NOW() })); }
+  if (directLive()) {
+    if (Date.now() - R.lastPing > 2000) { R.lastPing = Date.now(); try { R.ctl.send(JSON.stringify({ type: 'ping', t: NOW() })); } catch (e) {} }
+    if (performance.now() - R.lastRx > 6000) rtcStop('it stopped answering');
+  }
   const age = S.lastShown ? (performance.now() - S.lastShown) / 1000 : 0;
   const stale = S.running && !document.hidden && S.lastShown && age > 1.5;
   $('cout').classList.toggle('stale', !!stale);
@@ -587,7 +830,7 @@ $('btnStart').onclick = startSource;
 $('btnStop').onclick = stopSource;
 $('btnApply').onclick = applyConfig;
 $('scene').addEventListener('input', () => { S.sceneDirty = true; });
-function newKeyframe() { if (S.connected && S.ws && S.ws.readyState === 1) { S.ws.send(JSON.stringify({ type: 'reset' })); S.queue.length = 0; S.inflight.length = 0; S.lastAck = Date.now(); } }
+function newKeyframe() { if (wsOpen()) { sendText({ type: 'reset' }); S.queue.length = 0; S.inflight.length = 0; S.lastAck = Date.now(); } }
 $('btnKey').onclick = newKeyframe;
 $('btnSnap').onclick = snapshot; $('btnRec').onclick = record;
 function sourceRows() {
@@ -655,7 +898,7 @@ function updateView() {
 function syncPreview() {
   const want = !$('insets').hidden && $('insCtl').checked && S.running ? 'control' : 'none';
   if (want === V.preview || !S.connected || !S.ws || S.ws.readyState !== 1) return;
-  V.preview = want; S.ws.send(JSON.stringify({ type: 'config', preview: want }));
+  V.preview = want; sendText({ type: 'config', preview: want });
   if (want === 'control') {
     V.gotControl = false; const c = $('iCtl'), g = c.getContext('2d');
     g.fillStyle = '#1e2228'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#9aa3ad'; g.font = '13px sans-serif'; g.textAlign = 'center';
@@ -822,13 +1065,13 @@ function modTick() {
   /* The protocol can only clear everything at once. So when a switch goes off, or the sound or the source stops:
      clear, and send what is still wanted on the next tick. */
   if (Object.keys(A.sent).some(k => !(k in m))) {
-    if (open) { S.ws.send(JSON.stringify({ type: 'mod', clear: true })); A.mods++; }
+    if (open) { sendText({ type: 'mod', clear: true }); A.mods++; }
     A.sent = {}; A.cleared = true; return;
   }
   if (!open) return;
   const out = {}; let n = 0;
   for (const k in m) if (A.sent[k] !== m[k]) { out[k] = m[k]; n++; }
-  if (n) { S.ws.send(JSON.stringify({ type: 'mod', ...out })); Object.assign(A.sent, out); A.cleared = false; A.mods++; }
+  if (n) { sendText({ type: 'mod', ...out }); Object.assign(A.sent, out); A.cleared = false; A.mods++; }
 }
 setInterval(modTick, 75);
 

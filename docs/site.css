@@ -62,7 +62,7 @@ figcaption { color: var(--muted); font-size: .88rem; margin-top: 6px; }
 @media (max-width: 640px) { .panes { grid-template-columns: 1fr; } }
 .panes figure { margin: 0; }
 .panes canvas { width: 100%; height: auto; display: block; background: #000; border-radius: var(--radius); border: 1px solid var(--line); }
-.stats { margin: 12px 0 8px; color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; min-height: 2.8em; }
+.stats { margin: 12px 0 8px; color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; min-height: 2.8em; white-space: pre-line; }
 .error { background: rgba(242,176,90,.12); border: 1px solid var(--warn); color: var(--warn); padding: 8px 12px; border-radius: 8px; margin: 8px 0; font-size: .92rem; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
 .controls fieldset { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); margin: 0 0 14px; padding: 10px 14px 14px; min-width: 0; }

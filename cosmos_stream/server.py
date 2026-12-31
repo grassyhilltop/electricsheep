@@ -15,9 +15,17 @@ Protocol (/ws):
                           every key (the prompt becomes a blend of prompt + suffix and prompt_b + suffix); the Cosmos
                           engines use the strength only, and the nano engine ignores the message.
                     bytes float64 capture-time (ms, little endian) + JPEG   one camera frame
+                    text  {"type":"ping","t":..}                     answered with {"type":"pong","t":..,"st":server ms}
+                    text  {"type":"rtc","offer":{..}} | {"type":"rtc","candidate":{..}} | {"type":"rtc","close":true}
+                          the direct path (WebRTC, see cosmos_stream/rtc.py); answered with {"type":"rtc","answer":{..}}
+                          or {"type":"rtc","error":".."}. Only after the hello was accepted.
+                    text  {"type":"path","use":"direct"|"tunnel"}    which way the server sends from now on
   server -> client  text  {"type":"hello","info":{...}} | {"type":"error","message":...} | {"type":"config","config":{...}}
                     bytes uint32 header length + JSON header + JPEG  one output frame; the header carries the capture
-                          time of the newest camera frame it was made from, and timings ("kind":"frame")
+                          time of the newest camera frame it was made from, and timings ("kind":"frame").
+                          "srv" in it is the server's own account of that frame, in ms on the server's clock:
+                          rx (when the camera frame arrived), q (how long it waited for the model), work (decode,
+                          resize and the model pass), enc (JPEG), tx (when the output frame was handed to the socket)
                     bytes same framing, header {"kind":"control","t":..}   with config "preview":"control", once per
                           model pass and before its output frames: the control image the engine used (the depth map),
                           at most 256 px wide. Only engines that keep it send it (sd, mock).
@@ -29,6 +37,11 @@ See cosmos_stream/llm.py.
 
 The token is never put in an address. One client at a time. The server paces itself: the engine takes the 4*chunk
 newest camera frames when it is ready for the next latent, so a slow machine drops camera frames instead of lagging.
+An engine that takes one frame per pass (sd) always gets the newest one.
+
+Three ways in, all ending in the same serve_socket(): the page connects to /ws (this computer, or through a tunnel);
+with --relay the server dials out to a relay and pages join its room there (cosmos_stream/relay_client.py, relay/);
+and on top of either, the page may open a WebRTC data channel straight to this machine for the frames.
 """
 from __future__ import annotations
 
@@ -49,9 +62,16 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+from . import rtc
 from .llm import add_arguments as llm_arguments, llm_info, setup as llm_setup
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def now_ms() -> float:
+    """The server's clock for timings: steady, in ms. Only differences on it mean anything."""
+    return time.perf_counter() * 1000.0
+
 EDITABLE = {"steps": int, "strength": float, "shift": float, "window": int, "sink": int, "cache": str, "guidance": float,
             "noise": str, "feedback": float, "feedback_mode": str, "seed": int, "chunk": int, "key_steps": int, "key_strength": float,
             "key_guidance": float, "sampler": str, "width": int, "height": int, "fps": float, "skip_static": float,
@@ -90,6 +110,11 @@ class MockEngine:
         self.cfg, self.torch, self.n_latents, self.prompt = cfg, torch, 0, ""
         self.device, self.dtype = "mock", "none"
         self.mod, self.last_control = {}, None
+        self.per, self.pass_ms = 0, 0.0     # --mock-per / --mock-ms: frames per pass and ms per pass (0 = as before)
+        torch.set_num_threads(1)            # its few tensor operations are tiny; a thread pool only adds waiting on a busy machine
+
+    def frames_needed(self):
+        return self.per if self.per else (1 if self.n_latents == 0 else 4 * self.cfg.chunk)
 
     def apply_mod(self, mod):
         self.mod = dict(mod)
@@ -102,14 +127,14 @@ class MockEngine:
 
     def step(self, frames):
         from .engine import Timings
-        t0 = time.perf_counter(); time.sleep(0.03 * self.cfg.steps)
+        t0 = time.perf_counter(); time.sleep(self.pass_ms / 1000 if self.pass_ms else 0.03 * self.cfg.steps)
         mix = self.mod.get("mix", 0.0)
         out = frames.clone(); out[:, 2] = (out[:, 2] * 0.5 + 0.5 * self.mod.get("strength", self.cfg.strength)).clamp(0, 1)
         out[:, 0] = out[:, 0] * (1 - 0.8 * mix) + 0.8 * mix
         h, w = frames.shape[-2:]
         if self.last_control is None or self.last_control.shape[-2:] != (h, w):
             self.last_control = self.torch.linspace(0, 1, w).view(1, 1, 1, w).expand(1, 3, h, w)
-        if self.n_latents == 0:
+        if self.n_latents == 0 or self.per == 1:
             out = out[-1:]
         self.n_latents += max(1, frames.shape[0] // 4)
         tm = Timings(total=time.perf_counter() - t0, denoise=time.perf_counter() - t0, passes=self.cfg.steps)
@@ -122,7 +147,7 @@ class Session:
     def __init__(self, engine, args):
         self.engine, self.args = engine, args
         self.lock = threading.Lock()
-        self.inbox: deque = deque(maxlen=64)          # (capture_ms, frame tensor [3,H,W])
+        self.inbox: deque = deque(maxlen=64)          # (capture_ms, JPEG bytes, arrival on the server's clock)
         self.pending_cfg: dict | None = None
         self.want_reset = False
         self.out_q: asyncio.Queue | None = None
@@ -232,14 +257,28 @@ class Session:
         return eng.frames_needed() if hasattr(eng, "frames_needed") else (1 if eng.n_latents == 0 else 4 * eng.cfg.chunk)
 
     def _take(self, n: int):
-        """The n newest camera frames, evenly spread over everything that arrived since the last take."""
+        """n camera frames from everything that arrived since the last take, as (capture_ms, tensor, arrival_ms).
+        One frame per pass: the newest. More: evenly spread, ending with the newest. The rest are dropped unread:
+        only the frames a pass uses are decoded, so a fast camera costs the server nothing."""
+        import torch
+        from PIL import Image
         with self.lock:
             if len(self.inbox) < n:
                 return None
             items = list(self.inbox); self.inbox.clear()
-        idx = np.linspace(0, len(items) - 1, n).round().astype(int)
+        idx = [len(items) - 1] if n == 1 else np.linspace(0, len(items) - 1, n).round().astype(int)
         self.stats["dropped"] += len(items) - n
-        return [items[i] for i in idx]
+        out = []
+        for i in idx:
+            t_ms, data, rx = items[i]
+            try:
+                img = Image.open(io.BytesIO(data)).convert("RGB")
+            except Exception:           # not a picture: this take is void, the next frames replace it
+                return None
+            if img.width * img.height > 1280 * 1280 or (out and out[0][1].shape[-2:] != (img.height, img.width)):
+                return None
+            out.append((t_ms, torch.from_numpy(np.array(img)).permute(2, 0, 1).float() / 255.0, rx))
+        return out
 
     def _work(self, halt):
         import torch
@@ -264,10 +303,11 @@ class Session:
                     else:            # the Cosmos engines: strength is the one key they can follow (see the pass below)
                         mod_strength = mod.get("strength")
                 mod_seen = seq       # only now: if the config above raised, this modulation is tried again next turn
+                t_take = now_ms()
                 got = self._take(self.need())
                 if got is None:
-                    time.sleep(0.004); continue
-                frames = torch.stack([f for _, f in got])
+                    time.sleep(0.002); continue
+                frames = torch.stack([f for _, f, _ in got])
                 h, w = eng.cfg.height, eng.cfg.width
                 from .video_io import fit
                 depth = None
@@ -300,10 +340,12 @@ class Session:
                 arr = (out.clamp(0, 1) * 255).round().byte().permute(0, 2, 3, 1).cpu().numpy()
                 if self.preview == "control" and getattr(eng, "last_control", None) is not None:
                     self._emit_control(got[-1][0], eng.last_control)
+                t_done = now_ms()
                 head = {"kind": "frame", "t": got[-1][0], "ms": tm.as_ms(), "n": len(arr), "latent": eng.n_latents, "dropped": self.stats["dropped"],
                         "per": len(got), "need": self.need()}
+                srv = {"rx": round(got[-1][2], 2), "q": round(t_take - got[-1][2], 2), "work": round(t_done - t_take, 2)}
                 for i, a in enumerate(arr):
-                    self._emit_frame(dict(head, i=i), a)
+                    self._emit_frame(dict(head, i=i), a, srv)
             except Exception as e:                      # keep the stream alive; tell the page
                 import traceback; traceback.print_exc()
                 self._emit_text({"type": "error", "message": f"{type(e).__name__}: {e}"[:400]})
@@ -311,9 +353,12 @@ class Session:
                 if got:          # those frames are gone: say so, or the page waits for an answer that never comes
                     self._emit_text({"type": "ack", "t": got[-1][0], "need": self.need()})
 
-    def _emit_frame(self, head: dict, arr: np.ndarray):
+    def _emit_frame(self, head: dict, arr: np.ndarray, srv: dict | None = None):
         from PIL import Image
+        t0 = now_ms()
         buf = io.BytesIO(); Image.fromarray(arr).save(buf, format="JPEG", quality=self.args.jpeg_quality)
+        if srv is not None:
+            t1 = now_ms(); head["srv"] = dict(srv, enc=round(t1 - t0, 2), tx=round(t1, 2))
         hb = json.dumps(head).encode()
         self.stats["frames_out"] += 1
         self._put(struct.pack("<I", len(hb)) + hb + buf.getvalue())
@@ -347,20 +392,14 @@ class Session:
         self.out_q.put_nowait(item)
 
     def push_frame(self, data: bytes):
-        import torch
-        from PIL import Image
+        """One camera frame from the page. Kept as it came: the worker decodes only the frames it uses (_take)."""
         if len(data) < 16 or len(data) > 4_000_000:
             return
         (t_ms,) = struct.unpack("<d", data[:8])
-        try:
-            img = Image.open(io.BytesIO(data[8:])).convert("RGB")
-        except Exception:           # not a picture: ignore it
+        if data[8:10] != b"\xff\xd8" and data[8:16] != b"\x89PNG\r\n\x1a\n":       # a JPEG (or PNG) starts like this
             return
-        if img.width * img.height > 1280 * 1280:
-            return
-        f = torch.from_numpy(np.asarray(img)).permute(2, 0, 1).float() / 255.0
         with self.lock:
-            self.inbox.append((t_ms, f))
+            self.inbox.append((t_ms, bytes(data[8:]), now_ms()))
         self.stats["frames_in"] += 1
 
 
@@ -389,8 +428,11 @@ def info(app) -> dict:
             "dtype": str(eng.dtype).replace("torch.", ""), "busy": app["busy"], "config": s.public_config(),
             "student": bool(getattr(eng, "lora_meta", {})), "layers": len(getattr(eng, "layer_ids", [])) or None,
             "sizes": ["512x512", "640x384", "768x448"] if app["args"].engine == "sd" else
-                     (["832x480"] if app["args"].engine.startswith("nano") else ["448x256", "640x352", "832x480"]),
-            "styles": app["styles"], "token_required": bool(app["token"]), "llm": llm_info(app)}
+                     (["832x480", "640x352"] if app["args"].engine.startswith("nano") else ["448x256", "640x352", "832x480"]),
+            "styles": app["styles"], "token_required": bool(app["token"]), "llm": llm_info(app),
+            # The direct path. The ICE servers may hold TURN credentials: they are in the hello (after the token), never in /health.
+            "rtc": {"available": app["rtc"]["available"], "why": app["rtc"]["why"], "ice_servers": app["rtc"]["ice_servers"],
+                    "chunk": rtc.CHUNK}}
 
 
 def origin_allowed(request) -> bool:
@@ -436,16 +478,40 @@ async def cors(request, handler):
 
 
 async def health(request):
-    return web.json_response({"ok": True, "name": "electric-sheep", "busy": request.app["busy"],
-                              "token_required": bool(request.app["token"]), "llm": llm_info(request.app)})
+    app = request.app
+    return web.json_response({"ok": True, "name": "electric-sheep", "busy": app["busy"],
+                              "token_required": bool(app["token"]), "llm": llm_info(app), "rtc": app["rtc"]["available"],
+                              "relay": app["relay"].state if app.get("relay") else None,
+                              # messages per path since the start: how a test sees which way the frames went
+                              "counts": dict(app["counts"])})
 
 
 async def ws_handler(request):
-    app = request.app
     if not origin_allowed(request):
         return web.Response(status=403, text="This page may not use this server. Start the server with --origins <the page's origin>.")
     ws = web.WebSocketResponse(max_msg_size=4_500_000, heartbeat=20)
     await ws.prepare(request)
+    return await serve_socket(request.app, ws)
+
+
+async def _quiet(aw):
+    try:
+        await aw
+    except Exception:
+        pass
+
+
+async def serve_socket(app, ws, origin: str | None = None, via: str = "ws"):
+    """One page, from hello to goodbye. `ws` is a WebSocket this server accepted, or a page that joined through the
+    relay (relay_client.PageSocket): both are read and written the same way. For a relay page the relay passes on the
+    page's origin, and it is checked here against --origins."""
+    if via == "relay" and origin is not None and origin.rstrip("/") not in app["origins"]:
+        try:
+            await ws.send_json({"type": "error", "code": "origin", "message": f"This page may not use this server. Start the server with --origins {origin}"})
+            await ws.close()
+        except Exception:
+            pass
+        return ws
     try:
         first = await ws.receive(timeout=15)
         hello = json.loads(first.data) if first.type == WSMsgType.TEXT else {}
@@ -484,44 +550,97 @@ async def ws_handler(request):
     s: Session = app["session"]
     out_q: asyncio.Queue = asyncio.Queue(maxsize=48)
     task = None
+    counts = app["counts"]
+    link = {"direct": None, "use": "tunnel", "making": None}      # the WebRTC path of this page, if it opened one
 
     async def pump():
         while True:
             item = await out_q.get()
+            d = link["direct"]
+            if d is not None and link["use"] == "direct" and d.open:
+                if (d.send_text(item) if isinstance(item, str) else d.send_binary(item)):
+                    counts["direct_out"] += 1
+                    continue
+            counts["ws_out"] += 1
             if isinstance(item, str):
                 await ws.send_str(item)
             else:
                 await ws.send_bytes(item)
 
+    def on_text(text: str, path: str = "ws"):
+        """A text message from the page, whichever way it came. False ends the connection."""
+        try:
+            m = json.loads(text)
+        except ValueError:
+            return
+        if not isinstance(m, dict):
+            return
+        kind = m.get("type")
+        if kind == "config":
+            with s.lock:
+                s.pending_cfg = {**(s.pending_cfg or {}), **m}
+        elif kind == "mod":
+            s.set_mod(m)
+        elif kind == "reset":
+            with s.lock:
+                s.want_reset = True
+                s.inbox.clear()
+        elif kind == "ping":          # the page measures a path with this; it never touches the GPU. The answer goes
+            pong = json.dumps({"type": "pong", "t": m.get("t"), "st": round(now_ms(), 2), "path": path})   # back the way it came
+            d = link["direct"]
+            if path == "direct":
+                if d is not None:
+                    d.send_text(pong)
+            else:
+                asyncio.ensure_future(_quiet(ws.send_str(pong)))
+        elif kind == "path" and path == "ws":
+            link["use"] = "direct" if m.get("use") == "direct" and link["direct"] is not None else "tunnel"
+        elif kind == "rtc" and path == "ws":
+            asyncio.ensure_future(on_rtc(m))
+
+    def on_binary(data: bytes, path: str = "ws"):
+        counts[path + "_in"] += 1
+        s.push_frame(data)
+
+    async def on_rtc(m: dict):
+        """Signalling for the direct path. Reached only after the hello above was accepted, so the token gates it."""
+        try:
+            if m.get("close"):
+                d, link["direct"], link["use"] = link["direct"], None, "tunnel"
+                if d:
+                    await d.close()
+            elif isinstance(m.get("offer"), dict):
+                if not app["rtc"]["available"]:
+                    await ws.send_json({"type": "rtc", "error": app["rtc"]["why"]}); return
+                old_d, link["use"] = link["direct"], "tunnel"
+                if old_d:
+                    await old_d.close()
+                d = rtc.Direct(app["rtc"]["ice_servers"], lambda b: on_binary(b, "direct"), lambda t: on_text(t, "direct"),
+                               block=app["args"].rtc_test_block)
+                link["direct"] = d
+                answer = await d.answer(m["offer"])
+                if link["direct"] is d:
+                    await ws.send_json({"type": "rtc", "answer": answer})
+            elif isinstance(m.get("candidate"), dict) and link["direct"] is not None:
+                await link["direct"].add_candidate(m["candidate"])
+        except Exception as e:
+            try:
+                await ws.send_json({"type": "rtc", "error": f"{type(e).__name__}: {e}"[:300]})
+            except Exception:
+                pass
+
     try:        # from here on the slot is always given back, whatever fails (a socket that died while it waited, too)
         s.start(asyncio.get_running_loop(), out_q)
-        await ws.send_json({"type": "hello", "info": info(app)})
+        await ws.send_json({"type": "hello", "info": info(app) | {"via": via}})
         started = time.time()
         task = asyncio.create_task(pump())
         async for msg in ws:
             if time.time() - started > app["args"].max_minutes * 60:
                 await ws.send_json({"type": "error", "code": "time", "message": "Session time limit reached."}); break
             if msg.type == WSMsgType.BINARY:
-                s.push_frame(msg.data)
+                on_binary(msg.data)
             elif msg.type == WSMsgType.TEXT:
-                try:
-                    m = json.loads(msg.data)
-                except ValueError:
-                    continue
-                if m.get("type") == "config":
-                    with s.lock:
-                        s.pending_cfg = {**(s.pending_cfg or {}), **m}
-                elif m.get("type") == "mod":
-                    s.set_mod(m)
-                elif m.get("type") == "reset":
-                    with s.lock:
-                        s.want_reset = True
-                        s.inbox.clear()
-                elif m.get("type") == "ping":          # the page measures the link with this; it never touches the GPU
-                    try:
-                        out_q.put_nowait(json.dumps({"type": "pong", "t": m.get("t")}))
-                    except asyncio.QueueFull:
-                        pass
+                on_text(msg.data)
             elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
     except ConnectionError:         # the socket died under us (e.g. while this connection waited its turn)
@@ -529,6 +648,8 @@ async def ws_handler(request):
     finally:
         if task:
             task.cancel()
+        if link["direct"] is not None:
+            await link["direct"].close(); link["direct"] = None
         # The engine is free only when the worker has really stopped: a long pass (a 40-step keyframe on a slow GPU)
         # can outlast one join, and the next stream must not start beside it.
         while not await asyncio.get_running_loop().run_in_executor(None, s.stop):
@@ -536,6 +657,10 @@ async def ws_handler(request):
         if app["current"] is me:
             app["current"] = None; app["busy"] = False
         me["done"].set()
+        try:
+            await ws.close()            # a relay page is told to go; an accepted socket is closed already or closes here
+        except Exception:
+            pass
     return ws
 
 
@@ -565,18 +690,36 @@ def build_engine(args):
         return eng
     if args.engine in ("nano", "nano-mlx"):
         from .transfer_engine import TransferConfig
-        tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps or 4, 4), control=args.control, fps=args.fps)
+        tcfg = TransferConfig(width=args.width, height=args.height, steps=min(args.steps or 4, 4), control=args.control, fps=args.fps,
+                              merge_control=True, merge_replay=True,          # same picture, two forwards fewer per latent
+                              **({"window": args.nano_window} if args.nano_window else {}))
         if args.engine == "nano-mlx":
             from .mlx_transfer import TransferStreamMLX
             return TransferStreamMLX(args.model, args.taehv, tcfg, dtype=args.dtype, quant=args.quant)
         import torch
         from .transfer_engine import TransferStream
         dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, None: None}[args.dtype]
-        return TransferStream(args.model, args.taehv, tcfg, device=args.device, dtype=dtype, low_vram=True)
+        eng = TransferStream(args.model, args.taehv, tcfg, device=args.device, dtype=dtype, low_vram=True)
+        if args.compile:        # padded context and text: one shape per kind of forward, so a handful of graphs. Not yet run on a GPU
+            tcfg.pad_context, tcfg.pad_text = True, 256
+            eng.compile()
+        return eng
     if args.engine == "sd":
         from .sd_engine import SDConfig, SDTurboStream
         w, h = max(256, args.width // 64 * 64), max(256, args.height // 64 * 64)
-        return SDTurboStream(SDConfig(width=w, height=h, steps=min(args.steps or 1, 4), strength=args.sd_strength, feedback=0.0), device=args.device)
+        scfg = SDConfig(width=w, height=h, steps=min(args.steps or 1, 4), strength=args.sd_strength, feedback=0.0, preset=args.sd_preset)
+        if args.sd_backend != "torch":          # the owner's compiled Core ML graphs, when they are on this Mac
+            from . import sd_coreml
+            ok, why = sd_coreml.available()
+            if ok:
+                return sd_coreml.SDTurboCoreML(scfg)
+            if args.sd_backend == "coreml":
+                raise SystemExit(f"--sd-backend coreml: {why}")
+            print(f"Core ML graphs not usable ({why}); using PyTorch.", flush=True)
+        eng = SDTurboStream(scfg, device=args.device)
+        if args.compile:        # only switched on here; main() runs the warm-up, which is where the compiling happens
+            eng.compile(warmup=False)
+        return eng
     lora = args.lora if (args.lora and Path(args.lora).exists()) else None
     if args.engine == "mlx":
         from .mlx_engine import CosmosStreamMLX
@@ -624,8 +767,13 @@ def main():
     ap.add_argument("--cache", default="last_step", choices=("last_step", "replay", "exact"),
                     help="with the student: last_step = one pass per frame group, replay = two (steadier)")
     ap.add_argument("--sd-strength", type=float, default=0.8, help="noise level for the SD-Turbo engine")
+    ap.add_argument("--sd-backend", default="torch", choices=("torch", "coreml", "auto"),
+                    help="sd engine: PyTorch (with memory), or Diffusion Studio's Core ML graphs on a Mac (no memory, 512x512; docs/COREML.md)")
+    ap.add_argument("--nano-window", type=int, default=0, help="nano engines: latent frames of history (default 6; 3 is faster)")
+    ap.add_argument("--sd-preset", default="", choices=("", "fast", "faster"),
+                    help="SD-Turbo engine: a set of speed options (see SDConfig in sd_engine.py). Not yet timed on real weights")
     ap.add_argument("--fast", action="store_true", help="without a student: 1 step, no extra cache pass, short window")
-    ap.add_argument("--compile", action="store_true", help="torch.compile the pass (CUDA: records CUDA graphs)")
+    ap.add_argument("--compile", action="store_true", help="torch.compile the pass (torch, sd and nano engines; ignored on a Mac GPU for sd)")
     ap.add_argument("--skip-static", type=float, default=0.0); ap.add_argument("--motion-noise", type=float, default=0.0)
     ap.add_argument("--steps", type=int, default=None, help="passes per frame group; default 1 for the student and for sd, 4 otherwise")
     ap.add_argument("--strength", type=float, default=0.55)
@@ -634,6 +782,20 @@ def main():
     ap.add_argument("--key-steps", type=int, default=20); ap.add_argument("--key-strength", type=float, default=0.7)
     ap.add_argument("--key-guidance", type=float, default=4.0)
     ap.add_argument("--style", default="watercolor"); ap.add_argument("--scene", default="A person in a room, seen by a webcam.")
+    ap.add_argument("--ice-servers", default=None, metavar="JSON",
+                    help='direct path (WebRTC): the STUN and TURN servers, as a JSON list like the browser\'s iceServers, e.g. '
+                         '\'[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]\'. Default: two public '
+                         'STUN servers. The page gets the same list after its hello.')
+    ap.add_argument("--no-rtc", action="store_true", help="never offer the direct path")
+    ap.add_argument("--rtc-test-block", action="store_true", help="testing: answer offers but exchange no addresses, like a network that blocks UDP")
+    ap.add_argument("--relay", default=None, metavar="wss://HOST", help="dial out to this relay (see relay/README.md) instead of waiting behind a tunnel")
+    ap.add_argument("--relay-room", default=None, help="the room to open on the relay (default: a new random one, printed)")
+    ap.add_argument("--relay-secret-file", default=None, help="file holding the relay's shared secret, if the relay asks for one")
+    ap.add_argument("--relay-hint", default="", help="where the relay should keep the room: wnam, enam, sam, weur, eeur, apac, oc, afr, me "
+                                                      "(default: near the machine that opens the room, which is this one)")
+    ap.add_argument("--site", default="https://grassyhilltop.github.io/electricsheep/docs/studio.html", help="the studio page, for the link printed with --relay")
+    ap.add_argument("--mock-per", type=int, default=0, help="mock engine: camera frames per pass (1 behaves like sd)")
+    ap.add_argument("--mock-ms", type=float, default=0, help="mock engine: ms per pass")
     llm_arguments(ap)
     args = ap.parse_args()
 
@@ -642,6 +804,13 @@ def main():
         token = Path(args.token_file).read_text().strip()
     if args.host not in ("127.0.0.1", "localhost", "::1") and not token:
         raise SystemExit("Refusing to listen beyond localhost without --token-file.")
+    if args.relay and not token:
+        raise SystemExit("Refusing to join a relay without --token-file: the relay makes this server reachable from the internet.")
+    if args.relay:      # ws:// (not encrypted) only to this machine: the relay secret and the room key go over this connection
+        from urllib.parse import urlsplit
+        u = urlsplit(args.relay)
+        if not (u.scheme == "wss" or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "localhost", "::1"))):
+            raise SystemExit("--relay has to start with wss:// (ws:// is accepted only for 127.0.0.1 or localhost)")
     args.model_name = Path(args.model).name
     neg = Path(args.model) / "assets" / "negative_prompt.json"
     args.negative_text = json.dumps(json.loads(neg.read_text())) if neg.exists() else ""
@@ -662,6 +831,31 @@ def main():
     app["current"], app["takeover"] = None, asyncio.Lock()
     app["origins"] = {o.strip().rstrip("/") for o in args.origins.split(",") if o.strip()}
     app["session"] = Session(engine, args)
+    if args.engine == "mock":
+        engine.per, engine.pass_ms = args.mock_per, args.mock_ms
+    app["counts"] = {"ws_in": 0, "ws_out": 0, "direct_in": 0, "direct_out": 0}
+    ok = rtc.AVAILABLE and not args.no_rtc
+    app["rtc"] = {"available": ok, "why": "" if ok else ("switched off with --no-rtc" if args.no_rtc else rtc.WHY_NOT),
+                  "ice_servers": rtc.parse_ice_servers(args.ice_servers) if ok else []}
+    if not rtc.AVAILABLE and not args.no_rtc:
+        print(f"No direct path: {rtc.WHY_NOT}", flush=True)
+    app["relay"] = None
+    if args.relay:
+        import secrets as _secrets
+        from .relay_client import RelayLink
+        room = args.relay_room or _secrets.token_urlsafe(18)
+        secret = Path(args.relay_secret_file).read_text().strip() if args.relay_secret_file else ""
+        app["relay"] = RelayLink(app, args.relay, room, secret, args.relay_hint)
+
+        async def relay_up(app):
+            app["relay_task"] = asyncio.create_task(app["relay"].run(serve_socket))
+
+        async def relay_down(app):
+            app["relay_task"].cancel()
+
+        app.on_startup.append(relay_up); app.on_cleanup.append(relay_down)
+        # The token is not printed: the link is completed where the token file can be read (cloud/serve_up.sh).
+        print(f"Relay room: {args.site}#relay={args.relay}&room={room}&token=<the token>", flush=True)
     app["gpu"] = gpu_name(engine)
     if hasattr(engine, "warmup") and (args.compile or args.engine == "mlx"):
         t0 = time.time(); engine.warmup(); print(f"warmed up in {time.time() - t0:.1f}s", flush=True)

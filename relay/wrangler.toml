@@ -1,0 +1,30 @@
+# The Electric Sheep relay: a Cloudflare Worker with one Durable Object per room. See README.md.
+name = "electric-sheep-relay"
+main = "src/index.js"
+compatibility_date = "2025-10-01"
+workers_dev = true          # also answers at https://electric-sheep-relay.<your-subdomain>.workers.dev
+
+# A domain of yours (it has to be a zone in the same Cloudflare account). Take the "#" away and put your name in:
+# routes = [{ pattern = "relay.example.com", custom_domain = true }]
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]   # SQLite-backed objects: the only kind the Free plan has
+
+[vars]
+# Pages from these origins may join rooms (comma list). Pages on localhost or 127.0.0.1 may always join.
+ALLOWED_ORIGINS = "https://grassyhilltop.github.io"
+# A room is closed this long after it was opened, and after this much data in both directions together.
+MAX_ROOM_MINUTES = "240"
+MAX_ROOM_GB = "20"
+# After a room was closed by one of those two, its server cannot open it again for this long.
+ROOM_REST_MINUTES = "10"
+# One message may not be larger than this. A frame is 20 to 150 kB.
+MAX_MESSAGE_KB = "4500"
+
+# The shared secret is not written here. Set it with:  npx wrangler secret put RELAY_SECRET
+# Without it anyone who knows the relay's address can open rooms on it.

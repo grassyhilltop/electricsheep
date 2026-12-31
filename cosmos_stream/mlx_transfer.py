@@ -2,7 +2,12 @@
 same call sequence per latent frame (control pass, 4 distilled steps from noise, replay), built on the generation and
 text passes of CosmosStreamMLX. See transfer_engine.py for what the model is and docs/NANO_SIM_TRANSFER_SPEC.md for
 the references. Checked against the PyTorch engine on a small random model (tests/test_transfer_parity.py); not yet
-run with the real weights."""
+run with the real weights.
+
+Of the PyTorch engine's speed options this twin takes the ones that remove work: `steps` / `sigmas` (fewer denoise
+passes), smaller `width` / `height`, and not replaying a pair the window drops at once. It ignores merge_control,
+merge_replay, pad_context, pad_text and attn_fold: those save launch overhead and compile shapes on CUDA, not
+token-passes, and on a Mac the time is arithmetic (MLX already folds the query heads and builds its graph lazily)."""
 from __future__ import annotations
 
 import time
@@ -12,7 +17,7 @@ import numpy as np
 
 from .engine import Timings
 from .mlx_engine import CosmosStreamMLX
-from .transfer_engine import SIGMAS, SYSTEM_PROMPT, TransferConfig
+from .transfer_engine import SYSTEM_PROMPT, TransferConfig, schedule
 
 
 class TransferStreamMLX(CosmosStreamMLX):
@@ -89,7 +94,7 @@ class TransferStreamMLX(CosmosStreamMLX):
         ctx = self._ctx_with(hist_ctx, kv_c, pos)
         tm.passes += 1; t1 = time.perf_counter(); tm.replay += t1 - t0
 
-        sig = SIGMAS[:max(1, min(cfg.steps, 4))]
+        sig = schedule(cfg)
         shape = (self.zc, 1, cfg.height // 16, cfg.width // 16)
         draw = (lambda i: noises[i]) if noises is not None else (lambda i: self.rng.standard_normal(shape, dtype=np.float32))
         x = self._patchify(draw(0))
@@ -100,9 +105,13 @@ class TransferStreamMLX(CosmosStreamMLX):
             x = (1 - sig[i + 1]) * x0 + sig[i + 1] * self._patchify(draw(i + 1)) if i + 1 < len(sig) else x0
             mx.eval(x)
         t2 = time.perf_counter(); tm.denoise += t2 - t1
-        _, kv_r = self._gen_forward(x, N, 0.0, pos, ctx[0], ctx[1], want_kv=True, want_out=False)
-        tm.passes += 1
-        self._push_pair(kv_c, kv_r)
+        keep_recent = max(cfg.window - cfg.sink - 1, 0)
+        if cfg.skip_dead_replay and keep_recent == 0 and len(self.hist.index) >= 2 * cfg.sink:
+            self.n_latents += 1       # the window would drop this pair at once: nothing ever reads its keys
+        else:
+            _, kv_r = self._gen_forward(x, N, 0.0, pos, ctx[0], ctx[1], want_kv=True, want_out=False)
+            tm.passes += 1
+            self._push_pair(kv_c, kv_r)
         tm.replay += time.perf_counter() - t2
         return self._unpatchify(x)
 

@@ -5,8 +5,17 @@
 
 The model takes no picture: each run turns the clip into a control signal ("control": "depth" from Depth Anything V2
 Small, "edge" from Canny, or "given" = the --depth-video as it is) and generates the video from noise. Sweep entries
-override TransferConfig fields, plus "name", "group", "prompt". The clip's own frames are only used for the sheet and
-for the numbers.
+override TransferConfig fields, plus "name", "group", "prompt", "note" (kept in the result). The clip's own frames are
+only used for the sheet and for the numbers.
+
+Speed work: bench/sweeps/transfer_speed.json has one entry per speed option of the engine (fewer steps, smaller
+canvases, merged forwards, padded context, shorter windows) and the combinations worth a look. Each result says how
+many forwards a latent took, how many token-passes (frames of tokens through the tower: this, not the forward count,
+is the arithmetic), and how many context keys a denoise pass attends to. With --compile every entry is warmed up
+first, so compile time is not in the numbers; use it with the entries that set pad_context.
+"fps" counts the control encode, the passes and the decode. It does not count making the control from the clip
+(Depth Anything, Canny): that is "control_prep_ms_per_4_frames", and "fps_with_control_prep" adds it.
+In a merged forward the time is split between the two pass columns by token count.
 """
 import argparse, json, sys, time
 from pathlib import Path
@@ -32,27 +41,36 @@ dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32, N
 eng, results, sheets = None, [], {}
 for entry in json.loads(Path(args.sweep).read_text()):
     entry = dict(entry)
-    name, group, prompt = entry.pop("name"), entry.pop("group", "main"), entry.pop("prompt", args.prompt)
+    name, group, prompt, note = entry.pop("name"), entry.pop("group", "main"), entry.pop("prompt", args.prompt), entry.pop("note", None)
     cfg = TransferConfig(**entry)
     if eng is None:
         t0 = time.time()
         eng = TransferStream(args.model, args.taehv, cfg, device=args.device, dtype=dtype, low_vram=bool(args.low_vram), full_vae=args.wan_vae)
         print(f"loaded on {eng.device} ({eng.dtype}) in {time.time() - t0:.1f}s", flush=True)
-        if args.compile:
-            eng.compile()
+    if args.compile:        # graphs of the entry before are of no use to this one: start clean
+        import torch._dynamo
+        torch._dynamo.reset(); eng.compile()
     eng.cfg = cfg; eng.reset()
     t0 = time.time(); eng.set_prompt(prompt); t_prompt = time.time() - t0
     src = read_video(args.video, cfg.width, cfg.height, max_frames=args.frames)
     given = read_video(args.depth_video, cfg.width, cfg.height, max_frames=args.frames) if (args.depth_video and cfg.control == "given") else None
+    if given is None and cfg.control == "depth":
+        eng.make_control(src[:1])                      # load the depth model outside the timing
+    eng._sync(); t0 = time.perf_counter()
     control = given if given is not None else eng.make_control(src)
+    eng._sync(); prep_ms = 0.0 if given is not None else (time.perf_counter() - t0) / src.shape[0] * 4000
+    if getattr(eng, "depth", None) is not None:
+        eng.depth.reset()
+    if args.compile:
+        t0 = time.time(); eng.warmup(); print(f"{name}: warmed up in {time.time() - t0:.1f}s", flush=True)
     if eng.device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
-    outs, tms = [], []
+    outs, tms, costs = [], [], []
     for i in [0] + list(range(1, src.shape[0] - 3, 4)):
         n_in = 1 if i == 0 else 4
         o, tm = eng.step(None, control=control[i:i + n_in])
         if o is not None:
-            outs.append(o.cpu()); tms.append((tm, o.shape[0]))
+            outs.append(o.cpu()); tms.append((tm, o.shape[0])); costs.append(dict(eng.last))
     video = torch.cat(outs)
     warm = tms[cfg.window + 1:] if len(tms) > cfg.window + 3 else tms[1:]      # steady state: the history is full
     per_frame = sum(t.total for t, _ in warm) / sum(n for _, n in warm)
@@ -62,10 +80,16 @@ for entry in json.loads(Path(args.sweep).read_text()):
     r = {"name": name + args.tag, "group": group, "engine": "nano-sim-transfer", "prompt": prompt, "config": entry, "device": str(eng.device),
          "dtype": str(eng.dtype), "fps": round(1 / per_frame, 2), "ms_per_4_frames": round(per_frame * 4000, 1),
          "ms_per_group": {"control_encode": pick("encode"), "control_and_replay_passes": pick("replay"), "denoise_passes": pick("denoise"), "decode": pick("decode")},
-         "passes_per_group": warm[0][0].passes, "set_prompt_s": round(t_prompt, 2), "frames": int(video.shape[0]),
+         "passes_per_group": warm[-1][0].passes, "forwards_per_latent": costs[-1].get("forwards"),
+         "token_passes_per_latent": costs[-1].get("token_passes"), "tokens_per_latent": costs[-1].get("tokens"),
+         "context_keys": costs[-1].get("context_keys"), "context_slots": costs[-1].get("context_slots"),
+         "control_prep_ms_per_4_frames": round(prep_ms, 1), "fps_with_control_prep": round(4 / (per_frame * 4 + prep_ms / 1000), 2),
+         "compiled": bool(args.compile), "note": note, "set_prompt_s": round(t_prompt, 2), "frames": int(video.shape[0]),
          "flicker_vs_clip": round(d_out / max(d_in, 1e-6), 3),
          "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if eng.device.type == "cuda" else None}
     results.append(r); print(json.dumps(r), flush=True)
+    print(f"{r['name']}: {r['fps']} fps, {r['ms_per_4_frames']} ms per latent, {r['forwards_per_latent']} forwards = "
+          f"{r['token_passes_per_latent']} token-passes of {r['tokens_per_latent']} tokens, {r['context_keys']} context keys", flush=True)
     write_video(str(out / f"{name}{args.tag}.mp4"), video, cfg.fps)
     sheets.setdefault(group, [("clip (not shown to the model)", src), ("control", control[:n])]).append((f"{name} {r['fps']}fps", video))
     if args.wan_vae:

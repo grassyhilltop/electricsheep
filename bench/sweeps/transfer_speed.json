@@ -1,0 +1,345 @@
+[
+ {
+  "name": "base_4step_480",
+  "group": "speed480",
+  "note": "Baseline: 6 forwards per latent. Measured 10.2 fps on an A100, 3.2 on an L4."
+ },
+ {
+  "name": "steps3_480",
+  "group": "speed480",
+  "note": "Schedule cut to 3 levels as NVIDIA's code allows. Expect 12.2 fps on an A100.",
+  "steps": 3
+ },
+ {
+  "name": "steps2_480",
+  "group": "speed480",
+  "note": "Schedule cut to 2 levels [1, 15/16]. Measured 14.8 fps on an A100.",
+  "steps": 2
+ },
+ {
+  "name": "steps1_480",
+  "group": "speed480",
+  "note": "One step from pure noise. Expect 19.5 fps on an A100. Picture untested.",
+  "steps": 1
+ },
+ {
+  "name": "levels_1_0625_480",
+  "group": "speed480",
+  "note": "2 steps at the first and last trained level instead of the first two. Same cost as steps2; look at the picture.",
+  "sigmas": [
+   1.0,
+   0.625
+  ]
+ },
+ {
+  "name": "levels_1_0833_0625_480",
+  "group": "speed480",
+  "note": "3 steps at levels 1, 5/6, 5/8. Same cost as steps3.",
+  "sigmas": [
+   1.0,
+   0.8333333333333334,
+   0.625
+  ]
+ },
+ {
+  "name": "merge_control_4step_480",
+  "group": "speed480",
+  "note": "Control pass and first denoise pass in one forward: 5 forwards, same 6 token-passes. Same picture as base. Expect about +1%.",
+  "merge_control": true
+ },
+ {
+  "name": "merge_replay_4step_480",
+  "group": "speed480",
+  "note": "Replay rides in the next control forward: 5 forwards, 6 token-passes. Same picture as base. Expect about +1%.",
+  "merge_replay": true
+ },
+ {
+  "name": "merge_both_4step_480",
+  "group": "speed480",
+  "note": "4 forwards, 6 token-passes. Same picture as base up to rounding. Expect about 10.5 fps on an A100 (saves launch overhead only).",
+  "merge_control": true,
+  "merge_replay": true
+ },
+ {
+  "name": "merge_both_onemask_4step_480",
+  "group": "speed480",
+  "note": "As merge_both but one masked attention call per layer instead of one call per block. Which is faster is to be measured.",
+  "merge_control": true,
+  "merge_replay": true,
+  "merge_attention": "mask"
+ },
+ {
+  "name": "fold_4step_480",
+  "group": "speed480",
+  "note": "Folded grouped-query attention. Same picture as base. Gain unknown: measure.",
+  "attn_fold": true
+ },
+ {
+  "name": "pad_4step_480",
+  "group": "speed480",
+  "note": "Padded context: same picture as base. Without --compile this only adds masked attention during the fill; its use is one shape for compile.",
+  "pad_context": true,
+  "pad_text": 256
+ },
+ {
+  "name": "window3_4step_480",
+  "group": "speed480",
+  "note": "1 pinned + 1 recent latent of history. Measured 11.4 fps on an A100.",
+  "window": 3
+ },
+ {
+  "name": "window2_4step_480",
+  "group": "speed480",
+  "note": "Pinned first latent only; no recent history, so the replay is skipped (5 token-passes). Expect 14.2 fps on an A100. NVIDIA warns this can wash out.",
+  "window": 2
+ },
+ {
+  "name": "fast_4step_480",
+  "group": "speed480",
+  "note": "4 steps, merged forwards, folded attention: the baseline picture with fewer launches.",
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_480",
+  "group": "speed480",
+  "note": "2 steps, merged, folded. Expect about 15.6 fps on an A100.",
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w3_480",
+  "group": "speed480",
+  "note": "As fast_2step with window 3. Expect about 17.5 fps on an A100.",
+  "steps": 2,
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2level_w3_480",
+  "group": "speed480",
+  "note": "As fast_2step_w3 at levels 1 and 5/8. Same cost; look at the picture.",
+  "sigmas": [
+   1.0,
+   0.625
+  ],
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_480",
+  "group": "speed480",
+  "note": "1 step, merged, folded, window 6. Expect about 20.5 fps on an A100. Picture untested.",
+  "steps": 1,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w2_480",
+  "group": "speed480",
+  "note": "2 steps, pinned first latent only (3 token-passes). Expect about 23.4 fps on an A100. No recent history: may flicker or wash out.",
+  "steps": 2,
+  "window": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_w2_480",
+  "group": "speed480",
+  "note": "The floor: 1 step, pinned first latent only (2 token-passes). Expect about 33.7 fps on an A100. Expect a poor picture.",
+  "steps": 1,
+  "window": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "base_4step_352",
+  "group": "speed352",
+  "note": "Expect 18.7 fps on an A100. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352
+ },
+ {
+  "name": "fast_4step_352",
+  "group": "speed352",
+  "note": "4 steps, merged forwards, folded attention: the baseline picture with fewer launches. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_352",
+  "group": "speed352",
+  "note": "2 steps, merged, folded. Expect about 29.3 fps on an A100. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w3_352",
+  "group": "speed352",
+  "note": "As fast_2step with window 3. Expect about 31.5 fps on an A100. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 2,
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2level_w3_352",
+  "group": "speed352",
+  "note": "As fast_2step_w3 at levels 1 and 5/8. Same cost; look at the picture. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "sigmas": [
+   1.0,
+   0.625
+  ],
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_352",
+  "group": "speed352",
+  "note": "1 step, merged, folded, window 6. Expect about 39 fps on an A100. Picture untested. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 1,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w2_352",
+  "group": "speed352",
+  "note": "2 steps, pinned first latent only (3 token-passes). Expect about 40.7 fps on an A100. No recent history: may flicker or wash out. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 2,
+  "window": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_w2_352",
+  "group": "speed352",
+  "note": "The floor: 1 step, pinned first latent only (2 token-passes). Expect about 59 fps on an A100. Expect a poor picture. Canvas below the 480 tier the model was trained at.",
+  "width": 640,
+  "height": 352,
+  "steps": 1,
+  "window": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "base_4step_256",
+  "group": "speed256",
+  "note": "Expect about 34 fps on an A100 by the 480p arithmetic; small passes scale worse than that. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256
+ },
+ {
+  "name": "fast_4step_256",
+  "group": "speed256",
+  "note": "4 steps, merged forwards, folded attention: the baseline picture with fewer launches. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_256",
+  "group": "speed256",
+  "note": "2 steps, merged, folded. Expect about 57 fps on an A100 by the 480p arithmetic; small passes scale worse than that. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "steps": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w3_256",
+  "group": "speed256",
+  "note": "As fast_2step with window 3. Expect about 59 fps on an A100 by the 480p arithmetic; small passes scale worse than that. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "steps": 2,
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2level_w3_256",
+  "group": "speed256",
+  "note": "As fast_2step_w3 at levels 1 and 5/8. Same cost; look at the picture. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "sigmas": [
+   1.0,
+   0.625
+  ],
+  "window": 3,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_256",
+  "group": "speed256",
+  "note": "1 step, merged, folded, window 6. Expect about 78 fps on an A100 by the 480p arithmetic; small passes scale worse than that. Picture untested. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "steps": 1,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_2step_w2_256",
+  "group": "speed256",
+  "note": "2 steps, pinned first latent only (3 token-passes). Expect about 74 fps on an A100 by the 480p arithmetic; small passes scale worse than that. No recent history: may flicker or wash out. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "steps": 2,
+  "window": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ },
+ {
+  "name": "fast_1step_w2_256",
+  "group": "speed256",
+  "note": "The floor: 1 step, pinned first latent only (2 token-passes). Expect about 110 fps on an A100 by the 480p arithmetic; small passes scale worse than that. Expect a poor picture. Canvas far below the 480 tier the model was trained at.",
+  "width": 448,
+  "height": 256,
+  "steps": 1,
+  "window": 2,
+  "merge_control": true,
+  "merge_replay": true,
+  "attn_fold": true
+ }
+]

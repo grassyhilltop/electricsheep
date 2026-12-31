@@ -4,6 +4,14 @@
 
 Sweep entries override SDConfig fields, plus "name", "group", "style", "scene" or "prompt". With --depth-video the depth
 map comes from that clip (e.g. the exact depth of a 3D scene) instead of the depth estimator.
+
+The speed options are SDConfig fields too (preset, compile, channels_last, bank_fill, bank_kv, bank_pool, control_every,
+control_half, depth_every, depth_size, skip_similar), so bench/sweeps/sd_speed.json is just a list of them, one per
+line, after a baseline. A preset only fills in fields that are still at their default, so a line cannot switch one of a
+preset's options off by naming it: leave the preset out and list the options instead. Per entry the result then also has: warmup_s (first frames, with any compilation), p50 and p95
+milliseconds of a 4-frame call per frame, compiled (false when torch.compile was asked for but failed or is not used), the counts of skipped frames, ControlNet passes and depth estimates, and
+psnr_vs_first: how far the output is from the first entry of the same group (the baseline), in dB. That number says
+how much an option changed the picture, not whether the change is for the worse; look at the sheet for that.
 """
 import argparse, json, sys, time
 from pathlib import Path
@@ -31,9 +39,15 @@ for entry in json.loads(Path(args.sweep).read_text()):
     if eng is None:
         t0 = time.time(); eng = SDTurboStream(cfg); print(f"loaded on {eng.device} in {time.time() - t0:.1f}s", flush=True)
     eng.cfg = cfg; eng.reset(); eng.set_prompt(prompt)
+    if hasattr(eng, "_compiled"):          # a compile that failed in an earlier entry must not switch it off for this one
+        eng._compile_failed = False; eng._compiled.clear()
     src = read_video(args.video, cfg.width, cfg.height, max_frames=args.frames)
     dep = read_video(args.depth_video, cfg.width, cfg.height, max_frames=args.frames) if (args.depth_video and use_depth_video) else None
+    t0 = time.time()
     eng.step(src[:1], None if dep is None else dep[:1]); eng.reset()           # warm-up
+    if hasattr(eng, "warmup"):                                                  # compiles every path the options use
+        eng.warmup()
+    warmup_s = round(time.time() - t0, 1)
     if eng.device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
     outs, tms = [], []
@@ -47,16 +61,25 @@ for entry in json.loads(Path(args.sweep).read_text()):
     n = min(video.shape[0], src.shape[0])
     d_out = (luma(video[1:n]) - luma(video[:n - 1])).abs().mean().item(); d_in = (luma(src[1:n]) - luma(src[:n - 1])).abs().mean().item()
     follow = torch.corrcoef(torch.stack([luma(src[:n]).flatten(), luma(video[:n]).flatten()]))[0, 1].item()
+    count = lambda k: int(sum(getattr(t, k, 0) for t, _ in tms))
+    calls = sorted(t.total / n_ * 1000 for t, n_ in warm)
+    base = sheets[group][1][2] if group in sheets and len(sheets[group]) > 1 else None
+    psnr = None
+    if base is not None and base.shape == video.shape:
+        psnr = round(-10 * torch.log10((video - base).pow(2).mean().clamp_min(1e-10)).item(), 2)
     r = {"name": name + args.tag, "group": group, "engine": "sd-turbo", "prompt": prompt, "config": entry, "device": str(eng.device),
          "fps": round(1 / per_frame, 2), "ms_per_frame": round(per_frame * 1000, 1),
          "ms": {"encode_and_depth": pick("encode"), "unet_and_controlnet": pick("denoise"), "decode": pick("decode")},
-         "frames": int(video.shape[0]), "flicker": round(d_out / max(d_in, 1e-6), 3), "follow": round(follow, 3),
+         "ms_p50": round(calls[len(calls) // 2], 1), "ms_p95": round(calls[min(len(calls) - 1, int(len(calls) * 0.95))], 1),
+         "warmup_s": warmup_s, "compiled": bool(eng._compile_mode()) if hasattr(eng, "_compile_mode") else False,
+         "skipped_frames": count("skips"), "controlnet_passes": count("control"), "depth_estimates": count("depth"),
+         "psnr_vs_first": psnr, "frames": int(video.shape[0]), "flicker": round(d_out / max(d_in, 1e-6), 3), "follow": round(follow, 3),
          "peak_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2) if eng.device.type == "cuda" else None}
     results.append(r); print(json.dumps(r), flush=True)
     if args.save_video:
         write_video(str(out / f"{name}{args.tag}.mp4"), video, cfg.fps)
-    sheets.setdefault(group, [("input", src)]).append((f"{name} {r['fps']}fps", video))
+    sheets.setdefault(group, [("input", src, None)]).append((f"{name} {r['fps']}fps", video, video))
     (out / f"results{args.tag}.json").write_text(json.dumps(results, indent=2))
 for group, rows in sheets.items():
-    contact_sheet(rows, str(out / f"sheet_{group}{args.tag}.jpg"))
+    contact_sheet([r[:2] for r in rows], str(out / f"sheet_{group}{args.tag}.jpg"))
 print("BENCH_DONE", flush=True)

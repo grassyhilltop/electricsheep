@@ -1,12 +1,32 @@
+# What the Mac launchers install into .venv (mac/env.zsh does it). Needs Python 3.11, 3.12 or 3.13.
+# Changing this file makes every launcher rebuild .venv at its next start.
+# Only lower bounds, and only where the code needs them. Checked against the imports of cosmos_stream/ and mac/.
+
+# Every engine: the server, video files, the small autoencoders, SD-Turbo and the depth model (on the Mac GPU).
 torch>=2.5
-mlx>=0.26
-diffusers @ git+https://github.com/huggingface/diffusers.git
-transformers>=4.50
-safetensors
-huggingface_hub
+numpy
 aiohttp
 pillow
-numpy
+safetensors
+huggingface_hub
+
+# SD-Turbo (UNet2DConditionModel, ControlNetModel, AutoencoderTiny) and the PyTorch Cosmos 3 engines
+# (Cosmos3OmniTransformer, AutoencoderKLWan). The Cosmos 3 classes are in the release from 0.44.0 (29 Dec 2026) on:
+# its code is the same as git main of that week, so the earlier "git+https://github.com/huggingface/diffusers.git"
+# line is no longer needed, and neither is git or a build step on the Mac. diffusers 0.42 and later need Python 3.11.
+diffusers>=0.44.0
+# Tokenizers (CLIP for SD-Turbo, the Cosmos text tokenizer) and Depth Anything V2.
+transformers>=4.50
+
+# The MLX engines (Cosmos3-Edge and Nano-Sim-Transfer). Apple silicon only; skipped elsewhere.
+mlx>=0.26; sys_platform == "darwin" and platform_machine == "arm64"
+
+# Edges as the control signal (cv2.Canny), and reading and writing clips for the benchmark.
+opencv-python-headless
 imageio
 imageio-ffmpeg
-opencv-python-headless
+
+# Optional: the Core ML backend for SD-Turbo (docs/COREML.md, cosmos_stream/sd_coreml.py). Loaded only when that
+# backend is asked for. Not tried on a Mac with this Python and numpy; Diffusion Studio used 9.0 with Python 3.10.
+coremltools>=8.0; sys_platform == "darwin"
+aiortc

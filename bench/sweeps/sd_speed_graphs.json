@@ -1,0 +1,8 @@
+[
+ {"name": "base", "group": "graphs", "style": "pixar"},
+ {"name": "compile_default", "group": "graphs", "style": "pixar", "compile": "default"},
+ {"name": "compile_reduce_overhead", "group": "graphs", "style": "pixar", "compile": "reduce-overhead"},
+ {"name": "fast_reduce_overhead", "group": "graphs", "style": "pixar", "preset": "fast", "compile": "reduce-overhead"},
+ {"name": "faster_reduce_overhead", "group": "graphs", "style": "pixar", "preset": "faster", "compile": "reduce-overhead"},
+ {"name": "fast_max_autotune", "group": "graphs", "style": "pixar", "preset": "fast", "compile": "max-autotune"}
+]

@@ -1,0 +1,7 @@
+{
+  "name": "electric-sheep-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "wrangler dev --local --port 8778", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4" }
+}

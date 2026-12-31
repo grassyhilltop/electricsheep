@@ -13,6 +13,7 @@ class DepthEstimator:
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
         proc = AutoImageProcessor.from_pretrained(model)
         self.device, self.dtype, self.ema, self.range = torch.device(device), dtype, ema, None
+        self.size = 0               # short side of the network's input; 0 = pick 266 or 364 from the frame size
         self.mean = torch.tensor(proc.image_mean, device=self.device).view(1, 3, 1, 1)
         self.std = torch.tensor(proc.image_std, device=self.device).view(1, 3, 1, 1)
         self.net = AutoModelForDepthEstimation.from_pretrained(model, torch_dtype=dtype).to(self.device).eval()
@@ -25,6 +26,8 @@ class DepthEstimator:
         """frame [3,H,W] in [0,1] on the device -> [1,3,H,W] in [0,1]."""
         H, W = frame.shape[-2:]
         size = 266 if min(H, W) <= 384 else 364                      # multiples of 14 for the ViT
+        if self.size:                                                # a smaller input is a cheaper, blurrier map
+            size = max(14, int(self.size) // 14 * 14)
         x = F.interpolate(frame[None].float(), size=(size, int(round(size * W / H / 14)) * 14), mode="bilinear",
                           antialias=self.device.type != "mps")       # antialiased resize is not implemented on MPS
         d = self.net(pixel_values=((x - self.mean) / self.std).to(self.dtype)).predicted_depth.float()[:, None]

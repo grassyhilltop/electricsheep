@@ -1,0 +1,73 @@
+[
+ {
+  "name": "base",
+  "group": "speed",
+  "style": "pixar"
+ },
+ {
+  "name": "depth_every2",
+  "group": "speed",
+  "style": "pixar",
+  "depth_every": 2
+ },
+ {
+  "name": "control_half",
+  "group": "speed",
+  "style": "pixar",
+  "control_half": true
+ },
+ {
+  "name": "control_every2",
+  "group": "speed",
+  "style": "pixar",
+  "control_every": 2
+ },
+ {
+  "name": "fast",
+  "group": "speed",
+  "style": "pixar",
+  "preset": "fast"
+ },
+ {
+  "name": "faster",
+  "group": "speed",
+  "style": "pixar",
+  "preset": "faster"
+ },
+ {
+  "name": "compile_default",
+  "group": "speed",
+  "style": "pixar",
+  "compile": "default"
+ },
+ {
+  "name": "faster_compile_default",
+  "group": "speed",
+  "style": "pixar",
+  "preset": "faster",
+  "compile": "default"
+ },
+ {
+  "name": "base_384",
+  "group": "speed_384",
+  "style": "pixar",
+  "width": 384,
+  "height": 384
+ },
+ {
+  "name": "faster_384",
+  "group": "speed_384",
+  "style": "pixar",
+  "preset": "faster",
+  "width": 384,
+  "height": 384
+ },
+ {
+  "name": "fast_448x256",
+  "group": "speed_448",
+  "style": "pixar",
+  "preset": "fast",
+  "width": 448,
+  "height": 256
+ }
+]

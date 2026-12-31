@@ -7,7 +7,7 @@ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader > "$OUT/gpu.txt" 
 log "gpu $(cat $OUT/gpu.txt)"
 log "pip start"
 pip -q install "diffusers @ git+https://github.com/huggingface/diffusers.git" accelerate av imageio imageio-ffmpeg \
-  huggingface_hub safetensors transformers aiohttp gradio >> "$OUT/pip.log" 2>&1 && log "pip ok" || log "pip FAIL"
+  huggingface_hub safetensors transformers aiohttp gradio aiortc opencv-python-headless >> "$OUT/pip.log" 2>&1 && log "pip ok" || log "pip FAIL"
 python3 - >> "$OUT/pip.log" 2>&1 <<'PY'
 import torch, diffusers, transformers
 print("torch", torch.__version__, "cuda", torch.version.cuda, "diffusers", diffusers.__version__, "transformers", transformers.__version__)
