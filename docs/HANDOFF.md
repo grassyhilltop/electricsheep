@@ -20,6 +20,8 @@ write-up, `docs/RESEARCH.md` the sourced notes, `results/` every measured number
 * **Research notes**: docs/IPAD.md (the studio is now installable as a home-screen app; a real on-device server needs a
   native app), docs/DISTRIBUTED.md (exo/Petals buy memory, not speed, for models that fit), docs/CONTROL.md.
 
+* 31 Dec, 08:15 UTC: another try for an A100 and an L4 for the Nano sweeps was refused by Colab. The hourly continuation keeps trying until about 11:40 UTC.
+
 ## Round six in short (31 Dec)
 
 * **Mac setup** rewritten (`mac/env.zsh`): Python 3.11 to 3.13 only, half-made `.venv` rebuilt. New launchers
